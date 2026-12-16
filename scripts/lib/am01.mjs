@@ -52,7 +52,7 @@ export function isExpectedVersionSuccessor(expectedVersion, memoryVersion) {
 function memoryReceiptErrors(value, basePath = "") {
   if (!value?.receipt) return [];
   const checks = [
-    ["receiptMemoryId", `${basePath}/receipt/memory_id`, value.id === value.receipt.memory_id],
+    ["receiptMemoryId", `${basePath}/receipt/memory_id`, value.id === value.receipt.memory_id && (value.memory_id === undefined || value.memory_id === value.id)],
     ["receiptVersion", `${basePath}/receipt/memory_version`, value.version === value.receipt.memory_version],
     ["receiptKey", `${basePath}/receipt/key`, value.key === value.receipt.key],
     ["receiptKind", `${basePath}/receipt/kind`, value.kind === value.receipt.kind],
@@ -67,11 +67,11 @@ function proposalStatusErrors(value) {
   if (value.operation === "create" && value.result.memory_version !== 1) {
     errors.push(semanticError("proposalResultVersion", "/result/memory_version"));
   }
-  if (value.operation === "replace") {
+  if (value.operation !== "create") {
     if (value.result.memory_id !== value.requested.memory_id) {
       errors.push(semanticError("proposalResultMemoryId", "/result/memory_id"));
     }
-    if (!isExpectedVersionSuccessor(value.requested.expected_version, value.result.memory_version)) {
+    if (value.operation === "replace" && !isExpectedVersionSuccessor(value.requested.expected_version, value.result.memory_version)) {
       errors.push(semanticError("proposalResultVersion", "/result/memory_version"));
     }
   }

@@ -38,9 +38,10 @@
     "result": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["record_id", "key", "kind", "scope", "content", "status", "persisted", "approval_status", "version", "provenance"],
+      "required": ["record_id", "key", "kind", "scope", "content", "status", "persisted", "approval_status", "provenance"],
       "properties": {
         "record_id": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "memory_id": { "type": "string", "pattern": "^mem_[A-Za-z0-9_-]+$" },
         "key": { "type": ["string", "null"], "minLength": 1, "maxLength": 128, "pattern": "^[a-z](?:[a-z0-9]|[._-](?=[a-z0-9])){0,127}$" },
         "kind": { "type": "string", "minLength": 1, "maxLength": 128 },
         "scope": { "$ref": "#/$defs/scope" },
@@ -48,7 +49,7 @@
         "status": { "const": "active" },
         "persisted": { "const": true },
         "approval_status": { "enum": ["user_approved", "approved", "replayed", "controller_approved"] },
-        "version": { "type": ["integer", "null"], "minimum": 1, "maximum": 9007199254740991 },
+        "version": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 },
         "provenance": { "$ref": "#/$defs/provenance" }
       }
     }

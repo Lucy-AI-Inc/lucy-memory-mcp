@@ -40,7 +40,7 @@
       "if": {
         "properties": {
           "operation": {
-            "const": "replace"
+            "enum": ["replace", "forget", "revoke"]
           }
         }
       },
@@ -162,7 +162,9 @@
     "operation": {
       "enum": [
         "create",
-        "replace"
+        "replace",
+        "forget",
+        "revoke"
       ]
     },
     "proposal_version": {

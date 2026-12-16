@@ -18,7 +18,7 @@ const canonicalRecall = (scope = USER) => ({
   schema_version: 'canonical-recall-1', request_id: 'req_test', as_of: '2026-08-14T00:00:00.000Z',
   consistency: 'canonical_active', scope, results: [{
     record_id: 'memory-record-test', key: 'profile.name', kind: 'fact', scope, content: 'Ada', status: 'active', persisted: true,
-    approval_status: 'controller_approved', version: null,
+    approval_status: 'controller_approved',
     provenance: { type: 'lucy_canonical', record_id: 'memory-record-test', proposal_id: null, canonical_payload_hash: null, written_at: '2026-08-14T00:00:00.000Z' },
   }], notices: [],
 });
@@ -66,6 +66,28 @@ test('canonical recall uses its strict projection operation and rejects structur
   await assert.rejects(makeClient(async () => reply({ ...canonicalRecall(), unexpected: true })).recallCanonical(request), MalformedResponseError);
   await assert.rejects(makeClient(async () => reply((({ notices, ...body }) => body)(canonicalRecall()))).recallCanonical(request), MalformedResponseError);
   await assert.rejects(makeClient(async () => reply({ ...canonicalRecall(), results: [{ ...canonicalRecall().results[0], provenance: { ...canonicalRecall().results[0].provenance, record_id: 'other' } }] })).recallCanonical(request), MalformedResponseError);
+});
+
+test('canonical recall preserves optional public identity and positive version', async () => {
+  const body = canonicalRecall();
+  const request = requestJson({ scope: USER, query: 'Ada' });
+  const client = makeClient(capture(body).transport);
+  body.results[0].memory_id = 'mem_123';
+  body.results[0].version = 3;
+  assert.deepEqual((await client.recallCanonical(request)).results[0], { ...canonicalRecall().results[0], memory_id: 'mem_123', version: 3 });
+  body.results[0].version = 0;
+  await assert.rejects(client.recallCanonical(request), MalformedResponseError);
+  body.results[0].version = 3;
+  body.results[0].memory_id = 'not-public';
+  await assert.rejects(client.recallCanonical(request), MalformedResponseError);
+});
+
+test('v1 recall binds the optional memory_id to the receipt', () => {
+  const body = fixture('positive/recall-response');
+  body.results[0].memory_id = body.results[0].id;
+  assert.equal(api.validateRecallResponse(body), body);
+  body.results[0].memory_id = 'mem_other';
+  assert.throws(() => api.validateRecallResponse(body), MalformedResponseError);
 });
 
 test('canonical recall accepts backend-ranked semantic matches', async () => {

@@ -87,7 +87,7 @@ export function validateRecallRequest(request) {
 }
 function commonProposal(request, keys) {
   noAuthority(request); allowed(request, keys, 'proposal request'); validateKey(request.key); validateScope(request.scope);
-  bounded(request.content, 'content', { max: 2000, bytes: 8192 });
+  if (request.operation === 'create' || request.operation === 'replace') bounded(request.content, 'content', { max: 2000, bytes: 8192 });
   bounded(request.justification, 'justification', { max: 500, bytes: 2048 });
   if (typeof request.idempotency_key !== 'string' || !IDEMPOTENCY.test(request.idempotency_key)) throw new ValidationFailureError('idempotency_key must be a UUID.');
   if (request.source_ref !== undefined) bounded(request.source_ref, 'source_ref', { max: 256 });
@@ -100,7 +100,14 @@ export function validateProposalRequest(request) {
     commonProposal(request, new Set(['operation', 'memory_id', 'expected_version', 'key', 'scope', 'content', 'justification', 'idempotency_key', 'source_ref']));
     if (typeof request.memory_id !== 'string' || !MEMORY.test(request.memory_id)) throw new ValidationFailureError('replacement requires a valid memory_id.');
     if (!Number.isSafeInteger(request.expected_version) || request.expected_version < 1 || request.expected_version > 9007199254740990) throw new ValidationFailureError('replacement requires a valid expected_version.');
-  } else throw new ValidationFailureError('operation must be create or replace.');
+  } else if (request.operation === 'forget' || request.operation === 'revoke') {
+    commonProposal(request, new Set(['operation', 'record_id', 'memory_id', 'key', 'scope', 'justification', 'idempotency_key', 'source_ref']));
+    if (Object.hasOwn(request, 'record_id') === Object.hasOwn(request, 'memory_id')) {
+      throw new ValidationFailureError('Provide exactly one of record_id or memory_id.');
+    }
+    if (Object.hasOwn(request, 'record_id')) bounded(request.record_id, 'record_id', { max: 256 });
+    else if (typeof request.memory_id !== 'string' || !MEMORY.test(request.memory_id)) throw new ValidationFailureError('memory_id must be valid.');
+  } else throw new ValidationFailureError('operation must be create, replace, forget or revoke.');
   return request;
 }
 export function validateProposalStatusRequest(request) {
@@ -131,11 +138,11 @@ export function toRecallRequestDto(request) {
 }
 export function toProposalRequestDto(request) {
   validateProposalRequest(request);
-  const entries = request.operation === 'create'
-    ? [['operation', 'create'], ['key', request.key], ['kind', request.kind], ['scope', scopeDto(request.scope)]]
-    : [['operation', 'replace'], ['memory_id', request.memory_id], ['expected_version', request.expected_version], ['key', request.key], ['scope', scopeDto(request.scope)]];
-  entries.push(['content', request.content], ['justification', request.justification], ['idempotency_key', request.idempotency_key]);
-  if (Object.hasOwn(request, 'source_ref')) entries.push(['source_ref', request.source_ref]);
+  const entries = [['operation', request.operation], ['key', request.key], ['scope', scopeDto(request.scope)],
+    ['justification', request.justification], ['idempotency_key', request.idempotency_key]];
+  for (const field of ['kind', 'content', 'memory_id', 'expected_version', 'record_id', 'source_ref']) {
+    if (Object.hasOwn(request, field)) entries.push([field, request[field]]);
+  }
   return frozenRecord(entries);
 }
 export function toProposalStatusRequestDto(request) {
@@ -148,6 +155,7 @@ export function validateRecallResponse(value, request) {
   for (const memory of value.results) {
     const receipt = memory.receipt;
     if (!matchesScope(value.scope, memory.scope) || memory.id !== receipt.memory_id || memory.version !== receipt.memory_version
+      || (memory.memory_id !== undefined && memory.memory_id !== memory.id)
       || memory.key !== receipt.key || memory.kind !== receipt.kind || !matchesScope(memory.scope, receipt.scope) || memory.status !== receipt.lifecycle) {
       throw new MalformedResponseError('recall response violates scope or receipt integrity.');
     }
@@ -158,15 +166,17 @@ export function validateProposalResponse(value, request) {
   malformedUnlessValid('proposal-status', value, 'proposal response', ProposalContractIncompatibilityError);
   if (value.status === 'approved' && (value.operation === 'create'
     ? value.result.memory_version !== 1
-    : value.result.memory_id !== value.requested.memory_id || !isExpectedVersionSuccessor(value.requested.expected_version, value.result.memory_version))) {
+    : value.result.memory_id !== value.requested.memory_id
+      || (value.operation === 'replace' && !isExpectedVersionSuccessor(value.requested.expected_version, value.result.memory_version)))) {
     throw new MalformedResponseError('proposal response violates approved version semantics.');
   }
   if (request?.proposal_id && value.id !== request.proposal_id) throw new MalformedResponseError('Proposal response id does not match the request.');
   if (request?.operation) {
     const requested = value.requested;
     const mismatch = value.operation !== request.operation || requested.key !== request.key || !matchesScope(requested.scope, request.scope)
-      || (request.operation === 'create' ? requested.kind !== request.kind
-        : requested.memory_id !== request.memory_id || requested.expected_version !== request.expected_version);
+      || (request.operation === 'create' && requested.kind !== request.kind)
+      || (request.memory_id !== undefined && requested.memory_id !== request.memory_id)
+      || (request.operation === 'replace' && requested.expected_version !== request.expected_version);
     if (mismatch) throw new MalformedResponseError('Proposal response does not match the submitted proposal.');
   }
   return value;
