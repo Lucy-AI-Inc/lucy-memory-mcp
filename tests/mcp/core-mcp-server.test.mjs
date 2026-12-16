@@ -493,10 +493,9 @@ test('forget and revoke accept exactly one recall target in both MCP schema and 
   assert.equal(calls.length, 4);
 });
 
-test('forget status accepts the resolved version, rejects mismatched targets and maps stale conflicts', async (t) => {
+test('forget status accepts the next version, rejects mismatched targets and maps stale conflicts', async (t) => {
   const approved = JSON.parse(readFileSync(new URL('../../fixtures/v1/positive/proposal-approved.json', import.meta.url)));
   approved.operation = 'forget';
-  approved.requested.expected_version = approved.result.memory_version;
   const { key, scope, memory_id } = approved.requested;
   const args = { operation: 'forget', key, scope, memory_id, justification: 'Outdated', idempotency_key: proposeRequest().idempotency_key };
   let upstream = response(approved);

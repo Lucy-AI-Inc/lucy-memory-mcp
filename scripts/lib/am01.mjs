@@ -71,7 +71,7 @@ function proposalStatusErrors(value) {
     if (value.result.memory_id !== value.requested.memory_id) {
       errors.push(semanticError("proposalResultMemoryId", "/result/memory_id"));
     }
-    if (value.operation === "replace" && !isExpectedVersionSuccessor(value.requested.expected_version, value.result.memory_version)) {
+    if (!isExpectedVersionSuccessor(value.requested.expected_version, value.result.memory_version)) {
       errors.push(semanticError("proposalResultVersion", "/result/memory_version"));
     }
   }

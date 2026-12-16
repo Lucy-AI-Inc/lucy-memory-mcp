@@ -167,7 +167,7 @@ export function validateProposalResponse(value, request) {
   if (value.status === 'approved' && (value.operation === 'create'
     ? value.result.memory_version !== 1
     : value.result.memory_id !== value.requested.memory_id
-      || (value.operation === 'replace' && !isExpectedVersionSuccessor(value.requested.expected_version, value.result.memory_version)))) {
+      || !isExpectedVersionSuccessor(value.requested.expected_version, value.result.memory_version))) {
     throw new MalformedResponseError('proposal response violates approved version semantics.');
   }
   if (request?.proposal_id && value.id !== request.proposal_id) throw new MalformedResponseError('Proposal response id does not match the request.');

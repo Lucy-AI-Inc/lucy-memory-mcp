@@ -68,10 +68,12 @@ test('canonical recall uses its strict projection operation and rejects structur
   await assert.rejects(makeClient(async () => reply({ ...canonicalRecall(), results: [{ ...canonicalRecall().results[0], provenance: { ...canonicalRecall().results[0].provenance, record_id: 'other' } }] })).recallCanonical(request), MalformedResponseError);
 });
 
-test('canonical recall preserves optional public identity and positive version', async () => {
+test('canonical recall preserves optional public identity and null or positive versions', async () => {
   const body = canonicalRecall();
   const request = requestJson({ scope: USER, query: 'Ada' });
   const client = makeClient(capture(body).transport);
+  body.results[0].version = null;
+  assert.equal((await client.recallCanonical(request)).results[0].version, null);
   body.results[0].memory_id = 'mem_123';
   body.results[0].version = 3;
   assert.deepEqual((await client.recallCanonical(request)).results[0], { ...canonicalRecall().results[0], memory_id: 'mem_123', version: 3 });
@@ -80,6 +82,20 @@ test('canonical recall preserves optional public identity and positive version',
   body.results[0].version = 3;
   body.results[0].memory_id = 'not-public';
   await assert.rejects(client.recallCanonical(request), MalformedResponseError);
+});
+
+test('approved forget and revoke require the next memory version', () => {
+  for (const operation of ['forget', 'revoke']) {
+    const body = fixture('positive/proposal-approved');
+    body.operation = operation;
+    body.requested.expected_version = 7;
+    body.result.memory_version = 8;
+    assert.equal(api.validateProposalResponse(body), body);
+    for (const version of [1, 7, 100]) {
+      body.result.memory_version = version;
+      assert.throws(() => api.validateProposalResponse(body), MalformedResponseError);
+    }
+  }
 });
 
 test('v1 recall binds the optional memory_id to the receipt', () => {

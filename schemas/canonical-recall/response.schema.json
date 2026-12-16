@@ -49,7 +49,7 @@
         "status": { "const": "active" },
         "persisted": { "const": true },
         "approval_status": { "enum": ["user_approved", "approved", "replayed", "controller_approved"] },
-        "version": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 },
+        "version": { "type": ["integer", "null"], "minimum": 1, "maximum": 9007199254740991 },
         "provenance": { "$ref": "#/$defs/provenance" }
       }
     }

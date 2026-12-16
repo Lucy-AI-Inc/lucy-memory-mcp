@@ -82,7 +82,7 @@ export interface CanonicalRecallResult {
   persisted: true;
   /** Native approval state; controller_approved does not claim a human receipt. */
   approval_status: CanonicalApprovalStatus;
-  version?: number;
+  version?: number | null;
   provenance: CanonicalProvenance;
 }
 export interface CanonicalRecallResponse {
