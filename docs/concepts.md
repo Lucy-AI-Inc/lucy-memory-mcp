@@ -2,7 +2,7 @@
 
 Lucy Memory MCP separates an application's decision to use memory from Lucy's decision to make information durable.
 
-The MCP server validates and transports requests. Lucy remains the canonical governed memory service.
+The MCP server validates requests and sends them to the Lucy API.
 
 ## Behavior guarantees
 
@@ -10,7 +10,7 @@ The MCP server validates and transports requests. Lucy remains the canonical gov
 - Normal recall returns approved, active memory.
 - Local notes and session state do not become canonical memory.
 - The integration does not silently write a second durable copy.
-- An unavailable Lucy service does not cause a local durable fallback.
+- If the Lucy API is unavailable, the client does not fall back to local storage.
 
 ## Public tools and permissions
 
@@ -32,7 +32,7 @@ The MCP server has no approval, deletion, restoration, or administrative tool.
 | `rule` | A standing governed rule |
 | `context` | Durable background needed to interpret later work |
 
-A memory cannot grant credentials, spending authority, deployment authority, tenant access, or a policy exemption.
+A memory cannot grant credentials, permissions, tenant access, or a policy exemption.
 
 ## Scopes
 
