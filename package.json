@@ -102,6 +102,7 @@
     "yaml": "^2.8.3"
   },
   "overrides": {
+    "cross-spawn": "7.1.2",
     "fast-uri": "3.1.9"
   }
 }
