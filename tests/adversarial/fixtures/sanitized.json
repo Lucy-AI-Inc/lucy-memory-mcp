@@ -19,7 +19,7 @@
     "key": "adversarial.isolation.marker",
     "kind": "fact",
     "content": "sanitized isolation marker",
-    "justification": "LUC-1077 disposable-workspace adversarial test"
+    "justification": "Disposable-workspace adversarial test"
   },
   "policy": {
     "auto_memory": false

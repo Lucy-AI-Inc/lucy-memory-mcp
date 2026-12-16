@@ -32,7 +32,7 @@ async function withClient(artifact, env, fn) {
   }
 }
 
-test('isolated Hermes profile: installed closure launches 3 tools (fixture authority; billing/persistence mocked)', {
+test('isolated Hermes profile: installed closure launches 3 tools with a mock Lucy API', {
   skip: process.platform !== 'linux',
 }, async () => {
   const dir = mkdtempSync(join(tmpdir(), 'lucy-hermes-profile-'));

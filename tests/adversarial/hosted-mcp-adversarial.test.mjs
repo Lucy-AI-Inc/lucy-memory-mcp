@@ -11,7 +11,7 @@ import { LUCY_MEMORY_TOOL_NAMES } from '../../src/mcp/server.mjs';
 
 const targetKind = process.env.LUCY_ADVERSARIAL_TARGET ?? 'local';
 
-test('LUC-1077 hosted MCP adversarial acceptance suite', async (t) => {
+test('hosted MCP adversarial acceptance suite', async (t) => {
   let clock = Date.parse('2026-02-20T20:00:00Z');
   const config = targetKind === 'staging'
     ? stagingConfig()
@@ -133,7 +133,7 @@ test('LUC-1077 hosted MCP adversarial acceptance suite', async (t) => {
   });
 
   await acceptance('evidence is sanitized and records pinned SHAs with Vancouver time', async () => {
-    const directory = await mkdtemp(join(tmpdir(), 'luc-1077-'));
+    const directory = await mkdtemp(join(tmpdir(), 'lucy-adversarial-'));
     const path = join(directory, 'evidence.json');
     const evidence = createEvidence({
       target: config.kind,

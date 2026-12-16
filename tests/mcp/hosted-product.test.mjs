@@ -90,7 +90,7 @@ async function productFailure(promise, code, status) {
   });
 }
 
-test('local fake PRODUCT sees exact exchange/acquire/release schemas and service authentication', async (t) => {
+test('mock Lucy API sees exact exchange/acquire/release schemas and service authentication', async (t) => {
   const fake = await fakeProduct(t, (call) => {
     if (call.path.endsWith('/credential-exchange')) return { body: {
       access_token: 'lucy_xc1.claims.signature',
@@ -159,7 +159,7 @@ test('exchange fails closed on disabled/forbidden, extra fields, over-grant, tok
     }, expected: ['hosted_mcp_unavailable', 503] },
   ];
   const { fetchImpl } = fakeFetch((_call, index) => responses[index]);
-  const product = client('https://product.example.test', fetchImpl);
+  const product = client('https://api.example.test', fetchImpl);
   for (const item of responses) {
     await productFailure(product.exchange({
       subject: SUBJECT, workspaceId: WORKSPACE, scope: 'memory:read',
@@ -175,7 +175,7 @@ test('admission preserves stable 429 details and maps malformed/old-schema respo
     { body: { allowed: true, lease: 'bad', expires_in_ms: 60_000 } },
   ];
   const { fetchImpl } = fakeFetch((_call, index) => responses[index]);
-  const product = client('https://product.example.test', fetchImpl);
+  const product = client('https://api.example.test', fetchImpl);
   for (const [index, expected] of [
     [0, { limit: 'global', retryAfterMs: 250 }],
     [1, { limit: 'scope' }],
@@ -193,7 +193,7 @@ test('admission preserves stable 429 details and maps malformed/old-schema respo
 });
 
 test('bounded response parsing rejects oversized dependency responses', async () => {
-  const product = client('https://product.example.test', async () => new Response(
+  const product = client('https://api.example.test', async () => new Response(
     `{"padding":"${'x'.repeat(17_000)}"}`,
     { status: 200, headers: { 'content-type': 'application/json', 'x-request-id': REQUEST_ID } },
   ));
@@ -202,8 +202,8 @@ test('bounded response parsing rejects oversized dependency responses', async ()
   }), 'hosted_mcp_unavailable', 503);
 });
 
-test('PRODUCT response must echo the server-owned request ID', async () => {
-  const product = client('https://product.example.test', async () => Response.json({
+test('Lucy API response must echo the server-owned request ID', async () => {
+  const product = client('https://api.example.test', async () => Response.json({
     access_token: 'lucy_xc1.claims.signature',
     token_type: 'Bearer',
     expires_at: new Date(Date.now() + 60_000).toISOString(),

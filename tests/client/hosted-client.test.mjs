@@ -69,7 +69,7 @@ test('hosted client exchanges validated identity and never passes the client bea
   });
   const client = await createHostedAgentMemoryClient({
     authContext: AUTH_CONTEXT,
-    exchangeUrl: 'https://frontend.example.test/api/lucy/credential-exchange',
+    exchangeUrl: 'https://api.example.test/exchange',
     serviceToken: SERVICE_TOKEN,
     transport,
     fetchImpl: async (url, init) => {
@@ -118,7 +118,7 @@ test('hosted client fails closed when exchange is rejected', async () => {
   };
   await assert.rejects(createHostedAgentMemoryClient({
     authContext: AUTH_CONTEXT,
-    exchangeUrl: 'https://frontend.example.test/exchange',
+    exchangeUrl: 'https://api.example.test/exchange',
     serviceToken: SERVICE_TOKEN,
     transport,
     fetchImpl: async () => new Response('{}', { status: 503 }),
@@ -138,7 +138,7 @@ test('hosted client rejects passthrough, expired, malformed, and over-scoped exc
     let upstreamCalls = 0;
     await assert.rejects(createHostedAgentMemoryClient({
       authContext: AUTH_CONTEXT,
-      exchangeUrl: 'https://frontend.example.test/exchange',
+      exchangeUrl: 'https://api.example.test/exchange',
       serviceToken: SERVICE_TOKEN,
       transport: async () => { upstreamCalls += 1; },
       fetchImpl: async () => response,

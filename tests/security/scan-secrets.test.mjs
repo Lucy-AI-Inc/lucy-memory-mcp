@@ -24,19 +24,19 @@ test('repository scanner fails on real-looking secrets even under tests/ and fix
     const fixturesDir = join(root, 'fixtures');
     mkdirSync(testsDir, { recursive: true });
     mkdirSync(fixturesDir, { recursive: true });
-    writeFileSync(join(testsDir, 'aws.txt'), sampleAwsKey());
+    writeFileSync(join(testsDir, 'access-key.txt'), sampleAwsKey());
     writeFileSync(join(testsDir, 'github.txt'), sampleGithubToken());
     writeFileSync(join(fixturesDir, 'jwt.txt'), sampleJwt());
     writeFileSync(join(fixturesDir, 'pem.txt'), samplePem());
-    writeFileSync(join(testsDir, 'stripe.txt'), sampleStripeLive());
-    writeFileSync(join(fixturesDir, 'supabase.txt'), sampleSupabaseRole());
+    writeFileSync(join(testsDir, 'live-key.txt'), sampleStripeLive());
+    writeFileSync(join(fixturesDir, 'service-role.txt'), sampleSupabaseRole());
     const hits = scanTree(root);
-    assert.ok(hits.some((hit) => hit.includes('tests/nested/aws.txt')));
+    assert.ok(hits.some((hit) => hit.includes('tests/nested/access-key.txt')));
     assert.ok(hits.some((hit) => hit.includes('tests/nested/github.txt')));
     assert.ok(hits.some((hit) => hit.includes('fixtures/jwt.txt')));
     assert.ok(hits.some((hit) => hit.includes('fixtures/pem.txt')));
-    assert.ok(hits.some((hit) => hit.includes('tests/nested/stripe.txt')));
-    assert.ok(hits.some((hit) => hit.includes('fixtures/supabase.txt')));
+    assert.ok(hits.some((hit) => hit.includes('tests/nested/live-key.txt')));
+    assert.ok(hits.some((hit) => hit.includes('fixtures/service-role.txt')));
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

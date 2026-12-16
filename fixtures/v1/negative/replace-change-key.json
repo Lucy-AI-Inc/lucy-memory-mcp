@@ -1,8 +1,8 @@
 {
   "current": {
-    "content": "PostgreSQL is canonical.",
+    "content": "Use tabs for indentation.",
     "id": "mem_123",
-    "key": "architecture.database",
+    "key": "style.indentation",
     "kind": "decision",
     "receipt": {
       "authoritative_at": "2026-08-09T10:05:00Z",
@@ -11,7 +11,7 @@
       },
       "id": "rcpt_123_v1",
       "issued_at": "2026-08-09T10:06:00Z",
-      "key": "architecture.database",
+      "key": "style.indentation",
       "kind": "decision",
       "lifecycle": "active",
       "memory_id": "mem_123",
@@ -36,11 +36,11 @@
     "version": 1
   },
   "proposal": {
-    "content": "CockroachDB is canonical.",
+    "content": "Use spaces for indentation.",
     "expected_version": 1,
     "idempotency_key": "6c71ad6f-c9e0-40f4-b980-937758b16d3f",
     "justification": "The user replaced the prior decision.",
-    "key": "architecture.cache",
+    "key": "style.spacing",
     "memory_id": "mem_123",
     "operation": "replace",
     "scope": {
