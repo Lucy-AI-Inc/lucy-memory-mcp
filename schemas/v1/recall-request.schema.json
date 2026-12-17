@@ -3,6 +3,9 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
   "properties": {
+    "include_identity": {
+      "type": "boolean"
+    },
     "keys": {
       "items": {
         "$ref": "https://schemas.trylucy.ai/agent-memory/v1/common.schema.json#/$defs/key"

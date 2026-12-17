@@ -14,7 +14,7 @@
     "schemas/v1/memory.schema.json": "91231bb7eb8e74259a9f3bd1440d79ace62b255c73dbaded6cfc6fc48a8ad24f",
     "schemas/v1/proposal-status.schema.json": "1ea46230a1c206c62feac43174c7a431964ff36cf06cf26825f7525db62c24fc",
     "schemas/v1/public-surface.schema.json": "fd0bda7dfbe4f3b779c79e7b1edc6cfc26ec0bde8709ccf7235eba81b30cce91",
-    "schemas/v1/recall-request.schema.json": "72f898f94dfd7ea77c8f56196725138193dcc85627a81a4162d3bc637f218e69",
+    "schemas/v1/recall-request.schema.json": "fba31c9dadecc90d4dc8b9e399830df5088640358e8c8add116a545bcbe3c5b5",
     "schemas/v1/recall-response.schema.json": "51c3fd68cd6157c07766144c2533edbd440eb7621727ea463c88910186c2458f",
     "schemas/v1/receipt.schema.json": "16b2a739f3c4e175f69b9273f28541b51a5ba303c2f842a095487d773779911f",
     "schemas/v1/replace-proposal-request.schema.json": "020c1a18017ce68897fae2b1edbe2dcae31bdb4aa1bab0445df137be6a499940",

@@ -709,6 +709,18 @@ test('oversized calls and unknown fourth tools fail before gaining authority', a
   assert.equal(transportCalls, 0);
 });
 
+test('MCP recall schema accepts include_identity only as an optional boolean', () => {
+  const ajv = new Ajv2020({ strict: true });
+  addFormats(ajv);
+  const validate = ajv.compile(LUCY_MEMORY_TOOLS[0].inputSchema);
+  assert.equal(validate(recallRequest()), true);
+  assert.equal(validate({ ...recallRequest(), include_identity: true }), true);
+  assert.equal(validate({ ...recallRequest(), include_identity: false }), true);
+  for (const include_identity of ['true', 1, null, [], {}]) {
+    assert.equal(validate({ ...recallRequest(), include_identity }), false);
+  }
+});
+
 test('MCP schemas preserve frozen inputs and advertise the strict canonical recall output', () => {
   assert.equal(LUCY_MEMORY_TOOLS[0].inputSchema, MCP_SCHEMAS.recallInput);
   assert.equal(LUCY_MEMORY_TOOLS[0].outputSchema, MCP_SCHEMAS.canonicalRecallOutput);
