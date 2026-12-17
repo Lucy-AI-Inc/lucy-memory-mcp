@@ -60,8 +60,9 @@ export function loadLucyMemoryMcpConfig(environment = process.env) {
 
 export async function loadStdioConfig(environment, options) {
   if (environment.LUCY_MEMORY_TOKEN === undefined && environment.LUCY_MEMORY_TOKEN_SOURCE === 'keychain') {
-    const token = await runLifecycleStage('SECURE_STORE_ERROR', () =>
-      secureStore('lookup', environment.LUCY_MEMORY_TOKEN_ACCOUNT, { ...options, environment }));
+    const token = await secureStore('lookup', environment.LUCY_MEMORY_TOKEN_ACCOUNT, { ...options, environment }).catch((error) => {
+      throw error instanceof McpLifecycleError ? error : new McpLifecycleError('SECURE_STORE_ERROR');
+    });
     if (!token) throw new McpLifecycleError('SECURE_STORE_ERROR');
     environment = { ...environment, LUCY_MEMORY_TOKEN: token };
   }

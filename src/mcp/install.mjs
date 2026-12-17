@@ -8,7 +8,7 @@ import { AgentMemoryClient } from '../client/client.mjs';
 import { createLucyHttpTransport } from '../client/http-transport.mjs';
 import { editJson, editToml, mismatch, unmanaged, writeAtomic } from './client-config.mjs';
 import { McpLifecycleError } from './lifecycle.mjs';
-import { secureStore } from './secure-store.mjs';
+import { invalidRoot, secureStore } from './secure-store.mjs';
 
 const usage = 'Usage: lucy-memory-mcp install --client <claude|cursor|codex> [--base-url <https URL>]\n'
   + '       lucy-memory-mcp uninstall --client <claude|cursor|codex>';
@@ -48,15 +48,9 @@ export async function runInstaller([action, ...args], {
   home = homedir(), environment = process.env, platform = process.platform, run, fetchImpl,
   stdin = process.stdin, stderr = process.stderr, signals = process, writeConfig = writeAtomic,
 } = {}) {
-  let failure = usage, lock, memory, previous;
-  function release() {
-    if (!lock) return;
-    try { unlinkSync(lock); lock = undefined; } catch {
-      stderr.write(`Unable to remove install lock. Delete ${lock} before retrying.\n`);
-      return 1;
-    }
-  }
-  const interrupt = () => { release(); signals.exit(1); };
+  let failure = usage, lock, memory, previous, interrupted = false;
+  const interrupt = () => { interrupted = true; };
+  function fail(message) { stderr.write(`${message}\n`); return 1; }
   try {
     const install = action === 'install';
     const string = { type: 'string', multiple: true };
@@ -66,16 +60,14 @@ export async function runInstaller([action, ...args], {
         || values.client.length !== 1 || urls.length > (install ? 1 : 0)) throw new Error(usage);
     const baseUrl = urls[0] ?? 'https://www.trylucy.ai', url = new URL(baseUrl);
     if (!/^https?:\/\//i.test(baseUrl) || /[\s?#]/.test(baseUrl) || url.username || url.password) throw new Error(usage);
-    const transport = createLucyHttpTransport({
-      baseUrl, fetchImpl, allowInsecureLoopback: environment.LUCY_MEMORY_ALLOW_INSECURE_LOOPBACK === 'true',
-    });
+    const allowInsecureLoopback = environment.LUCY_MEMORY_ALLOW_INSECURE_LOOPBACK === 'true';
+    const transport = createLucyHttpTransport({ baseUrl, fetchImpl, allowInsecureLoopback });
+    const invalid = invalidRoot(environment, 'CLAUDE_CONFIG_DIR', 'CODEX_HOME');
+    if (invalid) return fail(`${invalid} must be an absolute path without NUL or line breaks.`);
     failure = 'Enter a non-empty API key on one line.';
     const token = install && await readToken(stdin, stderr);
     if (install && !token) throw new Error(failure);
-    if (urls.length && baseUrl.includes(token)) {
-      failure = 'Do not include the API key in the base URL.';
-      throw new Error(failure);
-    }
+    if (urls.length && baseUrl.includes(token)) return fail('Do not include the API key in the base URL.');
     failure = 'Cannot read client config. Check file format and permissions.';
     const { CLAUDE_CONFIG_DIR, CODEX_HOME } = environment;
     const legacy = resolve(CLAUDE_CONFIG_DIR || resolve(home, '.claude'), '.config.json');
@@ -87,7 +79,7 @@ export async function runInstaller([action, ...args], {
     mkdirSync(dirname(config), { recursive: true, mode: 0o700 });
     const path = resolve(realpathSync(dirname(config)), basename(config));
     const lockPath = `${path}.lucy.lock`;
-    signals.once('SIGINT', interrupt).once('SIGTERM', interrupt);
+    signals.on('SIGINT', interrupt).on('SIGTERM', interrupt);
     try {
       const fd = openSync(lockPath, 'wx', 0o600);
       lock = lockPath;
@@ -106,10 +98,7 @@ export async function runInstaller([action, ...args], {
     const entry = install && { command: process.execPath, args: [fileURLToPath(new URL('./bin.mjs', import.meta.url))], env };
     const stat = lstatSync(path, { throwIfNoEntry: false }), toml = client === 'codex';
     if (stat && !stat.isFile()) throw new Error(failure);
-    if (stat && platform !== 'win32' && !(stat.mode & 0o222)) {
-      failure = 'Client config is read-only.';
-      throw new Error(failure);
-    }
+    if (stat && platform !== 'win32' && !(stat.mode & 0o222)) return fail('Client config is read-only.');
     const raw = stat ? new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(readFileSync(path))
       : toml ? '' : '{}\n';
     const bom = raw.startsWith('\uFEFF') ? '\uFEFF' : '', text = raw.slice(bom.length);
@@ -147,19 +136,18 @@ export async function runInstaller([action, ...args], {
     memory = new AgentMemoryClient({ transport, token, permissions: ['memory:read'] });
   } catch (error) {
     // Parser, helper and transport errors may contain private input.
-    stderr.write(`${error === unmanaged || error === mismatch ? error.message : failure}\n`);
-    return 1;
+    return fail(error === unmanaged || error === mismatch ? error.message : failure);
   } finally {
-    const failed = release();
-    signals.off('SIGINT', interrupt).off('SIGTERM', interrupt);
-    if (failed) return 1;
+    try { if (lock) unlinkSync(lock); }
+    catch { return fail(`Unable to remove install lock. Delete ${lock} before retrying.`); }
+    finally { signals.off('SIGINT', interrupt).off('SIGTERM', interrupt); }
+    if (interrupted) return 1;
   }
   try {
     await memory.recall(JSON.stringify({ query: 'connection check', scope: { kind: 'user' }, limit: 1 }));
     stderr.write('Recall: passed.\n');
     return 0;
   } catch {
-    stderr.write('Recall: failed. Installation kept; check your key and URL, then rerun install to retry.\n');
-    return 1;
+    return fail('Recall: failed. Installation kept; check your key and URL, then rerun install to retry.');
   }
 }

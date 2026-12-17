@@ -8,9 +8,8 @@ import test from 'node:test';
 import { loadStdioConfig } from '../../src/mcp/config.mjs';
 import { runInstaller } from '../../src/mcp/install.mjs';
 
-const key = 'test-token', ciphertext = '01000000abcdefff';
+const key = 'test-token', ciphertext = '01000000abcdefff', account = `claude-${'a'.repeat(24)}`;
 const read = (path) => readFileSync(path, 'utf8');
-const account = `claude-${'a'.repeat(24)}`;
 const markers = { LUCY_MEMORY_TOKEN_SOURCE: 'keychain', LUCY_MEMORY_TOKEN_ACCOUNT: account };
 const managed = JSON.stringify({ env: markers });
 
@@ -71,18 +70,15 @@ for (const [platform, client] of [['linux', 'cursor'], ['darwin', 'claude'], ['w
       assert.equal(request.headers.authorization, `Bearer ${key}`);
     }
     assert.equal((await loadStdioConfig({ ...options.environment, ...env }, options)).token, key);
-    const [store, lookup] = calls.slice(-2);
-    const file = join(options.environment.APPDATA, 'lucy-memory-mcp', `${account}.dpapi`);
+    const [store, lookup] = calls.slice(-2), file = join(options.environment.APPDATA, 'lucy-memory-mcp', `${account}.dpapi`);
     if (platform === 'darwin') {
       assert.deepEqual(store.args, ['-i']);
       assert.match(store.input, new RegExp(`-a ${account} -X ${Buffer.from(key).toString('hex')}\n$`));
       assert.equal(lookup.args[0], 'find-generic-password');
-    } else if (platform === 'linux') {
-      assert.deepEqual([store.file, store.input, lookup.args[0]], ['secret-tool', key, 'lookup']);
-    } else {
+    } else if (platform === 'win32') {
       assert.match(store.file, /powershell\.exe$/);
       assert.deepEqual([store.input, read(file), lookup.input], [key, ciphertext, ciphertext]);
-    }
+    } else assert.deepEqual([store.file, store.input, lookup.args[0]], ['secret-tool', key, 'lookup']);
     if (platform !== 'win32') assert.equal(lookup.args.at(-1), account);
     await cli(uninstall);
     const after = read(path);
@@ -204,15 +200,12 @@ test('install and uninstall refuse invalid, unmanaged, read-only or locked confi
   assert.equal(read(lock), 'held');
 });
 
-for (const signal of ['SIGINT', 'SIGTERM']) test(`${signal} releases the profile lock before exit`, async (t) => {
-  const { home, options, cli } = fixture(t), lock = join(home, '.claude.json.lucy.lock');
-  const signals = new EventEmitter(), events = [];
-  options.signals = signals;
-  signals.exit = (code) => { events.push(code, existsSync(lock)); throw new Error('exit'); };
-  options.run = () => { events.push(existsSync(lock)); signals.emit(signal); };
+for (const signal of ['SIGINT', 'SIGTERM']) test(`${signal} during store defers exit until unlock and skips recall`, async (t) => {
+  const { home, options, requests, cli } = fixture(t), path = join(home, '.claude.json'), lock = `${path}.lucy.lock`;
+  options.signals = new EventEmitter();
+  options.run = async (_, [action]) => { if (action === 'store') options.signals.emit(signal); return key; };
   await cli(['install', '--client', 'claude'], 1);
-  assert.deepEqual(events, [true, 1, false]);
-  assert.deepEqual(signals.eventNames(), []);
+  assert.deepEqual([existsSync(path), existsSync(lock), requests, options.signals.eventNames()], [true, false, [], []]);
 });
 
 test('a symlinked profile uses the same account as its real path', { skip: process.platform !== 'linux' }, async (t) => {
@@ -227,10 +220,11 @@ test('a symlinked profile uses the same account as its real path', { skip: proce
   assert.equal(calls.at(-1).args.at(-1), account);
 });
 
-test('a locked key blocks replacement; failed writes roll back only on install', async (t) => {
+test('a locked key blocks replacement; failed installs roll back under lock even after interruption', async (t) => {
   const { home, options, calls, cli } = fixture(t);
   await cli(['install', '--client', 'claude', '--base-url', 'https://example.org']);
-  const path = join(home, '.claude.json'), original = read(path);
+  const path = join(home, '.claude.json'), original = read(path), lock = `${path}.lucy.lock`;
+  options.signals = new EventEmitter();
   options.writeConfig = () => { calls.push('write'); throw new Error(key); };
   for (const [previous, search, expected] of [
     [undefined, 'locked', ['lookup', 'search']],
@@ -238,12 +232,15 @@ test('a locked key blocks replacement; failed writes roll back only on install',
     [undefined, '', ['lookup', 'search', ['store', key], 'write', 'clear', 'search']],
   ]) {
     calls.length = 0;
-    options.run = (_, [action], input) => {
+    options.run = async (_, [action], input) => {
+      await new Promise(setImmediate);
+      if (previous && input === key) options.signals.emit('SIGINT');
+      assert.ok(existsSync(lock));
       calls.push(input === undefined ? action : [action, input]);
       return action === 'lookup' ? previous : action === 'search' ? search : '';
     };
     assert.match(await cli(['install', '--client', 'claude'], 1), search ? /Cannot access the secure store/ : /update client config/);
-    assert.deepEqual(calls, expected);
+    assert.deepEqual([calls, existsSync(lock)], [expected, false]);
   }
   calls.length = 0;
   await cli(['uninstall', '--client', 'claude'], 1);
@@ -272,9 +269,15 @@ for (const [client, variable, file] of [['claude', 'CLAUDE_CONFIG_DIR', '.claude
   });
 }
 
-test('invalid arguments, piped keys and TTY store failures leave no registration', async (t) => {
-  const { home, options, calls, requests, cli } = fixture(t);
-  const args = ['install', '--client', 'cursor'];
+test('invalid roots, arguments, piped keys and TTY store failures leave no registration', async (t) => {
+  const { home, options, calls, requests, cli } = fixture(t), args = ['install', '--client', 'cursor'];
+  for (const name of ['CLAUDE_CONFIG_DIR', 'CODEX_HOME', 'APPDATA', 'SystemRoot']) {
+    for (const value of ['relative', `${home}\0`, `${home}\n`, `${home}\r`]) {
+      options.environment[name] = value;
+      assert.match(await cli(args, 1), new RegExp(`${name}.*absolute`));
+    }
+    options.environment[name] = '';
+  }
   for (const invalid of [
     ['unknown'], ['install'], ['install', '--client', 'unknown'], [...args, '--token', key],
     [...args, key], [...args, '--client', 'codex'], ['uninstall', '--client', 'cursor', '--base-url', 'https://example.org'],
@@ -283,7 +286,7 @@ test('invalid arguments, piped keys and TTY store failures leave no registration
   for (const chunks of [[], [`${key}\nextra`], [key, '\r\n', '\nsecond\n'], [key, '\n'.repeat(4096)]]) await cli(args, 1, Readable.from(chunks));
   await cli([...args, '--base-url', `https://example.org/${key}`], 1);
   const path = join(home, '.cursor', 'mcp.json'), raw = [];
-  assert.deepEqual([existsSync(path), calls.length, requests.length], [false, 0, 0]);
+  assert.deepEqual([existsSync(join(home, '.cursor')), calls.length, requests.length], [false, 0, 0]);
   options.run = (_, [action]) => { if (action === 'store') throw new Error(key); return key; };
   const stdin = Object.assign(Readable.from([`${key}\rignored`]), { isTTY: true, isRaw: false, setRawMode: (value) => raw.push(value) });
   assert.match(await cli(args, 1, stdin), /LUCY_MEMORY_TOKEN/);
@@ -296,6 +299,8 @@ test('stdio lookup requires explicit opt-in and never overrides an environment t
   await assert.rejects(loadStdioConfig(env, options), { code: 'CONFIGURATION_ERROR' });
   const source = { ...env, ...markers };
   assert.equal((await loadStdioConfig({ ...source, LUCY_MEMORY_TOKEN: 'override' }, options)).token, 'override');
+  for (const name of ['APPDATA', 'SystemRoot'])
+    await assert.rejects(loadStdioConfig({ ...source, [name]: 'relative' }, { ...options, platform: 'win32' }), /absolute/);
   for (const id of [undefined, 'cursor', `../${account}`, `${account}\n`, `${account}0`, account.toUpperCase()]) {
     await assert.rejects(loadStdioConfig({ ...source, LUCY_MEMORY_TOKEN_ACCOUNT: id }, options), { code: 'SECURE_STORE_ERROR' });
   }

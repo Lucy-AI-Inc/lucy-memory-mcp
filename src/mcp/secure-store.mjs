@@ -1,11 +1,16 @@
 import { execFile } from 'node:child_process';
 import { readFileSync, rmSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { isAbsolute, join } from 'node:path';
 import { validAccount, writeAtomic } from './client-config.mjs';
 import { McpLifecycleError } from './lifecycle.mjs';
 
 const service = 'lucy-memory-mcp';
+
+export const invalidRoot = (environment, ...names) => ['APPDATA', 'SystemRoot', ...names].find((name) => {
+  const root = environment[name];
+  return root && (!isAbsolute(root) || /[\r\n\0]/.test(root));
+});
 
 function runHelper(file, args, input) {
   const env = { ...process.env };
@@ -50,6 +55,7 @@ export async function secureStore(action, account, {
     return run(file, [...command, '-s', service, '-a', account]);
   }
   if (platform === 'win32') {
+    if (invalidRoot(environment)) throw new McpLifecycleError('INVALID_STORE_PATH');
     const path = join(environment.APPDATA || join(home, 'AppData', 'Roaming'), service, `${account}.dpapi`);
     if (action === 'clear') return rmSync(path, { force: true });
     const file = join(environment.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
