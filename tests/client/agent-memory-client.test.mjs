@@ -56,6 +56,17 @@ test('recall uses deterministic transport-neutral operation with authentication'
   assert.equal('url' in wire.calls[0], false);
 });
 
+test('recall accepts include_identity only as an optional boolean', async () => {
+  const request = { scope: USER, query: 'profile' };
+  const wire = capture(recall());
+  const client = makeClient(wire.transport);
+  for (const input of [request, { ...request, include_identity: true }, { ...request, include_identity: false }]) {
+    await client.recall(requestJson(input));
+    assert.deepEqual(JSON.parse(wire.calls.at(-1).payload), input);
+  }
+  assert.throws(() => api.validateRecallRequest({ ...request, include_identity: 'true' }), ValidationFailureError);
+});
+
 test('canonical recall uses its strict projection operation and rejects structurally incoherent results', async () => {
   const wire = capture(canonicalRecall());
   const client = makeClient(wire.transport);
@@ -67,6 +78,53 @@ test('canonical recall uses its strict projection operation and rejects structur
   await assert.rejects(makeClient(async () => reply({ ...canonicalRecall(), unexpected: true })).recallCanonical(request), MalformedResponseError);
   await assert.rejects(makeClient(async () => reply((({ notices, ...body }) => body)(canonicalRecall()))).recallCanonical(request), MalformedResponseError);
   await assert.rejects(makeClient(async () => reply({ ...canonicalRecall(), results: [{ ...canonicalRecall().results[0], provenance: { ...canonicalRecall().results[0].provenance, record_id: 'other' } }] })).recallCanonical(request), MalformedResponseError);
+});
+
+test('canonical recall schema requires a nullable version and allows an optional memory_id', () => {
+  const body = canonicalRecall();
+  const request = { scope: USER, query: 'Ada' };
+  delete body.results[0].version;
+  assert.throws(() => api.validateCanonicalRecallResponse(body, request), MalformedResponseError);
+  body.results[0].version = null;
+  assert.equal(api.validateCanonicalRecallResponse(body, request).results[0].version, null);
+  body.results[0].memory_id = 'mem_123';
+  assert.equal(api.validateCanonicalRecallResponse(body, { ...request, include_identity: true }).results[0].memory_id, 'mem_123');
+});
+
+test('canonical recall validates public identity and positive versions', async () => {
+  const body = canonicalRecall();
+  const request = requestJson({ scope: USER, query: 'Ada', include_identity: true });
+  const client = makeClient(capture(body).transport);
+  body.results[0].memory_id = 'mem_123';
+  body.results[0].version = 3;
+  assert.deepEqual((await client.recallCanonical(request)).results[0], { ...canonicalRecall().results[0], memory_id: 'mem_123', version: 3 });
+  body.results[0].version = 0;
+  await assert.rejects(client.recallCanonical(request), MalformedResponseError);
+  body.results[0].version = 3;
+  body.results[0].memory_id = 'not-public';
+  await assert.rejects(client.recallCanonical(request), MalformedResponseError);
+});
+
+test('approved forget and revoke require the next memory version', () => {
+  for (const operation of ['forget', 'revoke']) {
+    const body = fixture('positive/proposal-approved');
+    body.operation = operation;
+    body.requested.expected_version = 7;
+    body.result.memory_version = 8;
+    assert.equal(api.validateProposalResponse(body), body);
+    for (const version of [1, 7, 100]) {
+      body.result.memory_version = version;
+      assert.throws(() => api.validateProposalResponse(body), MalformedResponseError);
+    }
+  }
+});
+
+test('v1 recall binds the optional memory_id to the receipt', () => {
+  const body = fixture('positive/recall-response');
+  body.results[0].memory_id = body.results[0].id;
+  assert.equal(api.validateRecallResponse(body), body);
+  body.results[0].memory_id = 'mem_other';
+  assert.throws(() => api.validateRecallResponse(body), MalformedResponseError);
 });
 
 test('canonical recall accepts semantic matches ranked by the Lucy API', async () => {
@@ -101,7 +159,7 @@ test('recall DTO forwards only explicit boolean score options and rejects invali
   for (const include_scores of [true, false]) {
     assert.equal(toRecallRequestDto({ ...request, include_scores }).include_scores, include_scores);
   }
-  for (const field of ['keys', 'kinds', 'limit', 'include_scores']) {
+  for (const field of ['keys', 'kinds', 'limit', 'include_scores', 'include_identity']) {
     assert.throws(() => toRecallRequestDto({ ...request, [field]: undefined }), ValidationFailureError);
   }
   for (const include_scores of ['true', 1, null]) {
@@ -114,7 +172,7 @@ test('recall DTO forwards only explicit boolean score options and rejects invali
 });
 
 test('recall rejects inherited request fields', () => {
-  const fields = { query: 'Ada', scope: USER, keys: ['profile.name'], kinds: ['fact'], limit: 1, include_scores: true };
+  const fields = { query: 'Ada', scope: USER, keys: ['profile.name'], kinds: ['fact'], limit: 1, include_scores: true, include_identity: true };
   for (const field of Object.keys(fields)) {
     const { [field]: value, ...request } = fields;
     assert.throws(() => api.validateRecallRequest(Object.assign(Object.create({ [field]: value }), request)), ValidationFailureError);

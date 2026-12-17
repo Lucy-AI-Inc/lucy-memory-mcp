@@ -28,7 +28,8 @@ test('Wave 4 isolated E2E: MCP client, HTTP transport, AM-01 authority', async (
   const listed = await mcp.listTools();
   assert.deepEqual(listed.tools.map((tool) => tool.name), [...LUCY_MEMORY_TOOL_NAMES]);
   const proposalSchema = listed.tools.find((tool) => tool.name === 'memory_propose').inputSchema;
-  assert.deepEqual(proposalSchema.oneOf.map((branch) => branch.properties.operation.const), ['create', 'replace']);
+  assert.deepEqual(proposalSchema.oneOf.flatMap(({ properties }) => properties.operation.enum ?? properties.operation.const),
+    ['create', 'replace', 'forget', 'revoke']);
   assert.equal(proposalSchema.oneOf[1].properties.memory_id.$ref, '#/$defs/common/$defs/memoryId');
   assert.equal(proposalSchema.$defs.common.$defs.memoryId.pattern, '^mem_[A-Za-z0-9_-]+$');
 

@@ -3,6 +3,9 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
   "properties": {
+    "include_identity": {
+      "type": "boolean"
+    },
     "include_scores": {
       "default": false,
       "description": "Include each result's ranking score rounded to four decimal places, or zero for unranked matches.",

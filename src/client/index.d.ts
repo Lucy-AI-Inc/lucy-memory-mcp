@@ -33,6 +33,7 @@ export interface MemoryReceipt {
 export interface ActiveMemory {
   schema_version: '1';
   id: `mem_${string}`;
+  memory_id?: `mem_${string}`;
   version: number;
   key: string;
   kind: MemoryKind;
@@ -50,6 +51,7 @@ export interface RecallRequest {
   kinds?: MemoryKind[];
   limit?: number;
   include_scores?: boolean;
+  include_identity?: boolean;
 }
 
 export interface RecallResponse {
@@ -74,6 +76,7 @@ export interface CanonicalProvenance {
 }
 export interface CanonicalRecallResult {
   record_id: string;
+  memory_id?: `mem_${string}`;
   key: string | null;
   kind: string;
   scope: MemoryScope;
@@ -120,7 +123,19 @@ export interface ReplaceProposalRequest {
   source_ref?: string;
 }
 
-export type ProposalRequest = CreateProposalRequest | ReplaceProposalRequest;
+export type ForgetRevokeProposalRequest = {
+  operation: 'forget' | 'revoke';
+  key: string;
+  scope: MemoryScope;
+  justification: string;
+  idempotency_key: string;
+  source_ref?: string;
+  content?: never;
+  kind?: never;
+  expected_version?: never;
+} & ({ record_id: string; memory_id?: never } | { memory_id: `mem_${string}`; record_id?: never });
+
+export type ProposalRequest = CreateProposalRequest | ReplaceProposalRequest | ForgetRevokeProposalRequest;
 
 export interface ProposalResult {
   memory_id: `mem_${string}`;
@@ -132,7 +147,7 @@ export interface ProposalStatus {
   schema_version: '1';
   id: `proposal_${string}`;
   proposal_version: 1;
-  operation: 'create' | 'replace';
+  operation: ProposalRequest['operation'];
   status: ProposalLifecycle;
   requested: {
     memory_id?: `mem_${string}`;
