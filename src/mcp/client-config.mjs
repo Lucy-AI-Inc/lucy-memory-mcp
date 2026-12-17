@@ -154,10 +154,9 @@ export function editToml(text, entry, account, platform) {
   }
   function declare(scope, kind, parts) {
     for (const name of parts.slice(0, -1)) {
-      if (!scope.has(name)) scope.set(name, { keys: new Map() });
+      if (!scope.has(name)) scope.set(name, { kind: kind === 'key' ? 'dotted' : undefined, keys: new Map() });
       const parent = scope.get(name);
-      if (!parent.keys || (kind === 'key' && parent.kind && parent.kind !== 'dotted')) throw invalid;
-      if (kind === 'key') parent.kind = 'dotted';
+      if (!parent.keys || (kind === 'key' && parent.kind !== 'dotted')) throw invalid;
       scope = parent.keys;
     }
     const name = parts.at(-1), previous = scope.get(name);
@@ -230,9 +229,9 @@ export function editToml(text, entry, account, platform) {
     } else if (!comment) {
       const parts = key(), [group, server] = [...table, ...parts];
       if (group === 'mcp_servers' && server === undefined) throw invalid;
+      node = declare(scope, 'key', parts);
       if (!owned && group === 'mcp_servers' && server === 'lucy') throw unmanaged;
       if (owned && parts.length !== 1) throw unmanaged;
-      node = declare(scope, 'key', parts);
       if (owned && (table.length === 2 ? !validStdio(parts[0], node.value)
         : !validEnvName.test(parts[0]) || typeof node.value !== 'string' || node.value.includes('\0'))) throw unmanaged;
     }

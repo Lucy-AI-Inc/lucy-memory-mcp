@@ -314,6 +314,19 @@ test('Codex edits only managed fields and preserves TOML statements, comments, B
   await cli(codex);
   assert.deepEqual([await cli(removeCodex), read(path)], ['', unterminated]);
 });
+test('Codex preserves dotted keys inside a table and alongside an explicit parent', async (t) => {
+  const { home, options, cli } = fixture(t), path = join(home, 'config.toml');
+  options.environment.CODEX_HOME = home;
+  for (const text of [
+    '[mcp_servers.other]\ncommand = "node"\nenv.LANG = "C"\nenv.TZ = "UTC"\n',
+    '[mcp_servers.other.env]\nLANG = "C"\n[mcp_servers.other]\ncommand = "node"\n[mcp_servers]\nthird.command = "node"\nthird.env = { LANG = "C" }\n',
+  ]) {
+    writeFileSync(path, text);
+    await cli(codex);
+    assert.ok(read(path).startsWith(text));
+    assert.deepEqual([await cli(removeCodex), read(path)], ['', text]);
+  }
+});
 const invalidCodexEnv = ['"LUCY_MEMORY_TOKEN=other" = "foo"', '"" = "foo"', '"BAD\\u0000" = "foo"', 'BAD = "\\u0000"'];
 test('Codex refuses invalid, ambiguous and unmanaged TOML before touching credentials', async (t) => {
   const { home, options, cli, calls, requests } = fixture(t), path = join(home, 'config.toml');
@@ -328,6 +341,11 @@ test('Codex refuses invalid, ambiguous and unmanaged TOML before touching creden
       assert.match(await cli(args, 1), message, text);
       assert.deepEqual([read(path), calls, requests], [text, [], []]);
     }
+  }
+  for (const server of ['other', 'lucy']) {
+    const parent = `[mcp_servers.${server}.env]\nLANG = "C"\n[mcp_servers]\n`;
+    for (const key of [`${server}.command = "node"`, `${server}.options = { x = 1 }`, `"${server}" = { command = "node" }`])
+      await refuse(parent + key, /Invalid or unsupported TOML/);
   }
   for (const text of [
     'a = "bad\\q"', 'a = """\\uD800"""', 'a = "\\U00110000"', "a = '''missing", 'a = """missing', 'a = "missing',
