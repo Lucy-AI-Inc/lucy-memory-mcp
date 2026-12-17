@@ -5,7 +5,7 @@
   },
   "id": "rcpt_123_forgotten",
   "issued_at": "2026-08-09T10:06:00Z",
-  "key": "architecture.database",
+  "key": "style.indentation",
   "kind": "decision",
   "lifecycle": "forgotten",
   "memory_id": "mem_123",

@@ -150,7 +150,7 @@ export async function createLocalTarget({ audience, workspaces, now = () => Date
     });
     const server = await createLucyMemoryMcpServer({ client });
     const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
-    const mcp = new Client({ name: 'luc-1077-local-target', version: '1.0.0' });
+    const mcp = new Client({ name: 'lucy-local-target', version: '1.0.0' });
     await server.connect(serverTransport);
     await mcp.connect(clientTransport);
     const value = { mcp, server };

@@ -105,7 +105,7 @@ function forgeMutableArtifactMetadata(receiptPath) {
 }
 
 function injectArtifactPublicationFailure({ configPath, artifactRoot, receipt, updateOptions, stage }) {
-  // A separate Node process keeps the builtin-FS mutation isolated from this test worker.
+  // A separate Node process isolates the builtin-FS mutation from other tests.
   const program = `
     import fs from 'node:fs';
     import { syncBuiltinESMExports } from 'node:module';

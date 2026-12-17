@@ -5,7 +5,7 @@ import { loadHostedMcpConfig } from '../../src/mcp/hosted-config.mjs';
 const oauth = {
   HOSTED_MCP_ENABLED: 'true',
   HOSTED_MCP_CANONICAL_URL: 'https://mcp.example.test/mcp',
-  HOSTED_MCP_PRODUCT_BASE_URL: 'https://product.example.test',
+  HOSTED_MCP_PRODUCT_BASE_URL: 'https://api.example.test',
   HOSTED_MCP_PRODUCT_SERVICE_CREDENTIAL: 'service-credential-000000000000000000000000',
   HOSTED_MCP_LOG_HASH_KEY: 'log-hash-key-000000000000000000000000000',
   HOSTED_MCP_OAUTH_ISSUER: 'https://issuer.example.test/',
@@ -25,11 +25,11 @@ test('OAuth config has conservative defaults and exact origins', () => {
   assert.equal(config.allowInsecureLoopback, false);
 });
 
-test('OAuth config rejects cleartext, pathful PRODUCT origins, weak service/log keys, and bad deadlines', () => {
+test('OAuth config rejects cleartext, Lucy API origins with paths, weak service/log keys, and bad deadlines', () => {
   const cases = [
     { HOSTED_MCP_CANONICAL_URL: 'http://mcp.example.test/mcp' },
     { HOSTED_MCP_CANONICAL_URL: 'https://mcp.example.test/not-mcp' },
-    { HOSTED_MCP_PRODUCT_BASE_URL: 'https://product.example.test/path' },
+    { HOSTED_MCP_PRODUCT_BASE_URL: 'https://api.example.test/path' },
     { HOSTED_MCP_PRODUCT_SERVICE_CREDENTIAL: 'short' },
     { HOSTED_MCP_PRODUCT_SERVICE_CREDENTIAL: 'service,credential,000000000000000000000000' },
     { HOSTED_MCP_LOG_HASH_KEY: oauth.HOSTED_MCP_PRODUCT_SERVICE_CREDENTIAL },
@@ -68,7 +68,7 @@ test('static bearer is preview-only, noncanonical, and mutually exclusive with e
     HOSTED_MCP_ENABLED: 'true',
     HOSTED_MCP_AUTH_MODE: 'staging-static-bearer',
     HOSTED_MCP_CANONICAL_URL: 'https://preview-mcp.example.test/mcp',
-    HOSTED_MCP_PRODUCT_BASE_URL: 'https://product.example.test',
+    HOSTED_MCP_PRODUCT_BASE_URL: 'https://api.example.test',
     HOSTED_MCP_PRODUCT_SERVICE_CREDENTIAL: oauth.HOSTED_MCP_PRODUCT_SERVICE_CREDENTIAL,
     HOSTED_MCP_LOG_HASH_KEY: oauth.HOSTED_MCP_LOG_HASH_KEY,
     HOSTED_MCP_STAGING_STATIC_BEARER: 'preview-only',

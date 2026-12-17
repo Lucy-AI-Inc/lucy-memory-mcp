@@ -1,9 +1,9 @@
 {
-  "content": "CockroachDB is canonical.",
+  "content": "Use spaces for indentation.",
   "expected_version": 1,
   "idempotency_key": "6c71ad6f-c9e0-40f4-b980-937758b16d3f",
   "justification": "The user replaced the prior decision.",
-  "key": "architecture.database",
+  "key": "style.indentation",
   "operation": "replace",
   "scope": {
     "id": "project_abc",

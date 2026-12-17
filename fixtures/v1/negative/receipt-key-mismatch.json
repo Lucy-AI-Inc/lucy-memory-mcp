@@ -1,7 +1,7 @@
 {
-  "content": "PostgreSQL is canonical.",
+  "content": "Use tabs for indentation.",
   "id": "mem_123",
-  "key": "architecture.database",
+  "key": "style.indentation",
   "kind": "decision",
   "receipt": {
     "authoritative_at": "2026-08-09T10:05:00Z",
@@ -10,7 +10,7 @@
     },
     "id": "rcpt_123_v1",
     "issued_at": "2026-08-09T10:06:00Z",
-    "key": "architecture.cache",
+    "key": "style.spacing",
     "kind": "decision",
     "lifecycle": "active",
     "memory_id": "mem_123",
