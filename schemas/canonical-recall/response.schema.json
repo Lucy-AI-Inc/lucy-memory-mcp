@@ -11,7 +11,7 @@
     "as_of": { "$ref": "#/$defs/timestamp" },
     "consistency": { "const": "canonical_active" },
     "scope": { "$ref": "#/$defs/scope" },
-    "results": { "type": "array", "maxItems": 5, "items": { "$ref": "#/$defs/result" } },
+    "results": { "type": "array", "maxItems": 20, "items": { "$ref": "#/$defs/result" } },
     "notices": { "type": "array", "maxItems": 0 }
   },
   "$defs": {
@@ -45,6 +45,7 @@
         "kind": { "type": "string", "minLength": 1, "maxLength": 128 },
         "scope": { "$ref": "#/$defs/scope" },
         "content": { "type": "string", "minLength": 1, "maxLength": 8192 },
+        "score": { "type": "number", "minimum": 0 },
         "status": { "const": "active" },
         "persisted": { "const": true },
         "approval_status": { "enum": ["user_approved", "approved", "replayed", "controller_approved"] },

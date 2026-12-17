@@ -22,21 +22,17 @@
     },
     "results": {
       "items": {
-        "allOf": [
-          {
-            "$ref": "https://schemas.trylucy.ai/agent-memory/v1/memory.schema.json"
-          },
-          {
-            "properties": {
-              "status": {
-                "const": "active"
-              }
-            },
-            "type": "object"
+        "$ref": "https://schemas.trylucy.ai/agent-memory/v1/memory.schema.json#/$defs/activeMemory",
+        "properties": {
+          "score": {
+            "minimum": 0,
+            "type": "number"
           }
-        ]
+        },
+        "type": "object",
+        "unevaluatedProperties": false
       },
-      "maxItems": 5,
+      "maxItems": 20,
       "type": "array"
     },
     "schema_version": {

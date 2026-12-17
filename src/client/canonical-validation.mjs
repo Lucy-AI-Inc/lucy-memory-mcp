@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url';
 import Ajv2020 from 'ajv/dist/2020.js';
 import addFormats from 'ajv-formats';
 import { MalformedResponseError } from './errors.mjs';
+import { validateRecallResults } from './validation.mjs';
 
 const schemaPath = fileURLToPath(new URL('../../schemas/canonical-recall/response.schema.json', import.meta.url));
 const schema = JSON.parse(readFileSync(schemaPath, 'utf8'));
@@ -20,7 +21,7 @@ export function validateCanonicalRecallResponse(value, request) {
     throw new MalformedResponseError('Canonical recall response violates the strict canonical schema.', { details });
   }
   if (!request || !matchesScope(value.scope, request.scope)) throw new MalformedResponseError('Canonical recall response scope does not match the request.');
-  if (value.results.length > (request.limit ?? 3)) throw new MalformedResponseError('Canonical recall response exceeds the requested limit.');
+  validateRecallResults(value.results, request);
   for (const result of value.results) {
     if (!matchesScope(result.scope, value.scope) || !matchesScope(result.scope, request.scope)
       || result.provenance.record_id !== result.record_id) {

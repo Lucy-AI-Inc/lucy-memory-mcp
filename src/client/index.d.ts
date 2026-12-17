@@ -40,6 +40,7 @@ export interface ActiveMemory {
   content: string;
   status: 'active';
   receipt: MemoryReceipt;
+  score?: number;
 }
 
 export interface RecallRequest {
@@ -48,6 +49,7 @@ export interface RecallRequest {
   keys?: string[];
   kinds?: MemoryKind[];
   limit?: number;
+  include_scores?: boolean;
 }
 
 export interface RecallResponse {
@@ -82,6 +84,7 @@ export interface CanonicalRecallResult {
   approval_status: CanonicalApprovalStatus;
   version: number | null;
   provenance: CanonicalProvenance;
+  score?: number;
 }
 export interface CanonicalRecallResponse {
   schema_version: 'canonical-recall-1';

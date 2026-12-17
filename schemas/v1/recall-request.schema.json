@@ -3,6 +3,11 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
   "properties": {
+    "include_scores": {
+      "default": false,
+      "description": "Include each result's ranking score rounded to four decimal places, or zero for unranked matches.",
+      "type": "boolean"
+    },
     "keys": {
       "items": {
         "$ref": "https://schemas.trylucy.ai/agent-memory/v1/common.schema.json#/$defs/key"
@@ -23,7 +28,8 @@
     },
     "limit": {
       "default": 3,
-      "maximum": 5,
+      "description": "Trailing results are omitted if the response would exceed 65536 bytes.",
+      "maximum": 20,
       "minimum": 1,
       "type": "integer"
     },

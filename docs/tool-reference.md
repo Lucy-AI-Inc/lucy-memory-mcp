@@ -41,7 +41,8 @@ Recall approved, active Lucy memory.
 | `scope` | yes | User, workspace, or project |
 | `keys` | no | Maximum 20 keys |
 | `kinds` | no | `fact`, `preference`, `decision`, `rule`, `context` |
-| `limit` | no | 1-5; default 3 |
+| `limit` | no | Integer 1-20; default 3. Trailing results are omitted if the response would exceed 65536 bytes. |
+| `include_scores` | no | Boolean; default `false`. When `true`, each result includes its ranking `score` rounded to four decimal places, or `0` for unranked matches. When `false` or omitted, results omit `score`. |
 
 Request limit: 8192 UTF-8 bytes.
 
