@@ -80,16 +80,44 @@ for (const [platform, client] of [['linux', 'cursor'], ['darwin', 'claude'], ['w
     assert.ok(!argv.includes(key) && !argv.includes(Buffer.from(key).toString('hex')));
   });
 }
+for (const platform of ['win32', 'linux']) test(`${platform}: reinstall refuses a different base URL before store access`, async (t) => {
+  const { cli, json, calls, requests } = fixture(t, platform), args = ['install', '--client', 'claude'];
+  await cli([...args, '--base-url', 'https://example.org/old']);
+  const original = read(json);
+  calls.length = requests.length = 0;
+  const output = await cli([...args, '--base-url', 'https://example.org/new'], 1, Readable.from(['new-key']));
+  assert.match(output, /base URL.*uninstall/i);
+  assert.deepEqual([read(json), calls, requests], [original, [], []]);
+  if (platform === 'win32') {
+    const config = JSON.parse(original);
+    config.mcpServers.lucy.env.lucy_memory_base_url = 'https://example.org/new';
+    const duplicate = JSON.stringify(config);
+    writeFileSync(json, duplicate);
+    assert.match(await cli([...args, '--base-url', 'https://example.org/old'], 1), /uninstall/i);
+    assert.deepEqual([read(json), calls, requests], [duplicate, [], []]);
+  }
+});
 for (const platform of ['win32', 'linux']) test(`${platform}: reinstall matches conflicting env keys by platform`, async (t) => {
   const { cli, json } = fixture(t, platform), args = ['install', '--client', 'claude'];
   await cli(args);
   const config = JSON.parse(read(json)), env = config.mcpServers.lucy.env;
-  const mixed = { lucy_memory_token: 'old', Lucy_Memory_Transport_Module: 'old' };
+  const mixed = { lucy_memory_token: 'old', Lucy_Memory_Transport_Module: 'old', lucy_memory_token_account: 'old',
+    lucy_memory_base_url: platform === 'win32' ? 'https://WWW.trylucy.ai:443/' : 'https://example.org',
+    lucy_memory_token_source: 'old', lucy_memory_permissions: 'old', lucy_memory_allow_insecure_loopback: 'true' };
+  env.LUCY_MEMORY_ALLOW_INSECURE_LOOPBACK = 'false';
   const expected = { ...env, EXTRA: 'keep', ...(platform === 'linux' && mixed) };
   Object.assign(env, mixed, { EXTRA: 'keep', LUCY_MEMORY_TOKEN: 'old', LUCY_MEMORY_TRANSPORT_MODULE: 'old' });
   writeFileSync(json, JSON.stringify(config));
   await cli(args);
   assert.deepEqual(JSON.parse(read(json)).mcpServers.lucy.env, expected);
+});
+test('Windows reinstall canonicalizes an entirely lowercase managed environment', async (t) => {
+  const { cli, json } = fixture(t, 'win32'), args = ['install', '--client', 'claude'];
+  await cli(args);
+  const original = read(json);
+  writeFileSync(json, original.replace(/LUCY_MEMORY_\w+/g, (key) => key.toLowerCase()));
+  await cli(args);
+  assert.deepEqual(JSON.parse(read(json)), JSON.parse(original));
 });
 for (const action of ['lookup', 'clear']) test(`macOS ${action}: exit 44 requires a missing item diagnostic`, async (t) => {
   let stderr = 'security: The specified item could not be found in the keychain.\n';
@@ -121,7 +149,7 @@ for (const custom of [false, true]) test(`Claude prefers legacy JSON and preserv
   writeFileSync(fallback, '{}');
   writeFileSync(path, '{}', { mode: 0o640 });
   const mode = statSync(path).mode;
-  await cli(['install', '--client', 'claude']);
+  await cli(['install', '--client', 'claude', '--base-url', 'https://EXAMPLE.org:443/']);
   const entry = JSON.parse(read(path)).mcpServers.lucy, env = { ...entry.env, EXTRA: 'keep' };
   const before = (custom ? '\uFEFF' : '') + ' {\r\n  "a":9007199254740993, "mcpServers": {"other":[{"lucy":"},\\""}], ';
   const after = ', "b":true}, "lucy":null }\r\n', edited = { ...entry, command: 'old', args: [], enabled: false,
@@ -180,7 +208,7 @@ test('Claude normalizes .. before following symlinks and shares the selected pro
 });
 test('a locked key blocks replacement; failed installs roll back under lock even after interruption', async (t) => {
   const { json: path, options, calls, cli } = fixture(t), lock = `${path}.lucy.lock`;
-  await cli(['install', '--client', 'claude', '--base-url', 'https://example.org']);
+  await cli(['install', '--client', 'claude', '--base-url', 'https://www.trylucy.ai/']);
   const original = read(path);
   options.writeConfig = () => { calls.push('write'); throw new Error(key); };
   for (const [previous, search, expected, rejectStore] of [

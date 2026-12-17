@@ -1,10 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import { chmodSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
+import { normalizeBaseUrl } from '../client/http-transport.mjs';
 
 export const validAccount = (id) => typeof id === 'string' && /^(?:claude|cursor)-[a-f0-9]{24}$/.test(id);
 export const unmanaged = new Error('The lucy server is not managed by this installer. Rename it before retrying.');
 export const mismatch = new Error('Account belongs to another profile. Remove the lucy entry manually and delete its recorded credential.');
+export const baseUrlMismatch = new Error('To change the base URL, run uninstall for this client first.');
 const conflicts = ['LUCY_MEMORY_TOKEN', 'LUCY_MEMORY_TRANSPORT_MODULE'];
 
 function checkOwner(source, recorded, account) {
@@ -52,17 +54,27 @@ export function editJson(text, entry, account, platform) {
   const lucy = servers && member(text, servers.start, 'lucy');
   if (lucy) {
     const env = root.mcpServers.lucy?.env, remove = ({ removeFrom, removeTo }) => text.slice(0, removeFrom) + text.slice(removeTo);
+    const keys = Object.keys(env ?? {}).map((key) => [key, platform === 'win32' ? key.toUpperCase() : key]);
+    for (const [key, name] of keys) if (!Object.hasOwn(env, name)) env[name] = env[key];
     checkOwner(env?.LUCY_MEMORY_TOKEN_SOURCE, env?.LUCY_MEMORY_TOKEN_ACCOUNT, account);
     if (!entry) return remove(lucy);
     const { env: vars, ...server } = entry, envAt = member(text, lucy.start, 'env').start;
-    for (const key of Object.keys(env)) {
-      if (conflicts.includes(platform === 'win32' ? key.toUpperCase() : key)) text = remove(member(text, envAt, key));
-    }
+    const requested = normalizeBaseUrl(vars.LUCY_MEMORY_BASE_URL, true);
+    if (env.LUCY_MEMORY_BASE_URL === undefined) throw baseUrlMismatch;
     if (env.LUCY_MEMORY_ALLOW_INSECURE_LOOPBACK !== undefined) vars.LUCY_MEMORY_ALLOW_INSECURE_LOOPBACK ??= 'false';
+    for (const [key, name] of keys) {
+      if (name === 'LUCY_MEMORY_BASE_URL') {
+        let previous;
+        try { previous = normalizeBaseUrl(env[key], true); } catch { throw baseUrlMismatch; }
+        if (previous !== requested) throw baseUrlMismatch;
+      }
+      if (conflicts.includes(name) || (key !== name && Object.hasOwn(vars, name))) text = remove(member(text, envAt, key));
+    }
     for (const [at, fields] of [[envAt, vars], [lucy.start, server]]) for (const [key, value] of Object.entries(fields)) {
       const field = member(text, at, key), raw = JSON.stringify(value);
+      const comma = /^\s*}/.test(text.slice(at + 1)) ? '' : ',';
       text = field ? text.slice(0, field.start) + raw + text.slice(field.end)
-        : text.slice(0, at + 1) + `"${key}":${raw},` + text.slice(at + 1);
+        : text.slice(0, at + 1) + `"${key}":${raw}${comma}` + text.slice(at + 1);
     }
     return text;
   }
