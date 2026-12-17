@@ -4,6 +4,8 @@ import {
   createLucyHttpTransport,
   type AgentMemoryTransport,
   type CanonicalRecallResponse,
+  type RecallRequest,
+  type RecallResponse,
 } from '@trylucy/agent-memory';
 import type { Server } from '@modelcontextprotocol/server';
 import { createLucyMemoryMcpServer, LUCY_MEMORY_TOOL_NAMES, type LucyMemoryMcpServerOptions, type LucyMemoryToolName } from '@trylucy/agent-memory/mcp';
@@ -34,7 +36,17 @@ const hostedClient = createHostedAgentMemoryClient({
   serviceToken: 'server-service-token',
   transport,
 });
-const canonical: Promise<CanonicalRecallResponse> = client.recallCanonical(JSON.stringify({ query: 'name', scope: { kind: 'user' } }));
+const recall: RecallRequest = { query: 'name', scope: { kind: 'user' } };
+const scored: RecallRequest = { ...recall, limit: 20, include_scores: true };
+// @ts-expect-error include_scores must be boolean
+const invalid: RecallRequest = { ...recall, include_scores: 'true' };
+const canonical: Promise<CanonicalRecallResponse> = client.recallCanonical(JSON.stringify(scored));
+const v1: Promise<RecallResponse> = client.recall(JSON.stringify(scored));
+for (const response of [await canonical, await v1]) {
+  const score: number | undefined = response.results[0].score;
+  // @ts-expect-error scores may be absent
+  const required: number = response.results[0].score;
+}
 const options: LucyMemoryMcpServerOptions = { client };
 const server: Promise<Server> = createLucyMemoryMcpServer(options);
 const tool: LucyMemoryToolName = LUCY_MEMORY_TOOL_NAMES[0];

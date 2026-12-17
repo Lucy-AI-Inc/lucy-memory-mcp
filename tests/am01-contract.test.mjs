@@ -14,6 +14,7 @@ import {
   isExpectedVersionSuccessor,
   loadContract,
   loadFixtureManifest,
+  loadJson,
   validateFixture,
   verifyFrozenContract,
   verifyHashes,
@@ -46,6 +47,9 @@ test("frozen contract exposes only the approved v0.1 surface", async () => {
     "forgotten",
   ]);
   assert.equal(contract.proposal_version, 1);
+  assert.equal(contract.limits.recall_limit_minimum, 1);
+  assert.equal(contract.limits.recall_limit_default, 3);
+  assert.equal(contract.limits.recall_limit_maximum, 20);
   assert.equal(contract.identity.account_source, "server-derived");
   assert.equal(contract.identity.tenant_source, "server-derived");
   assert.equal(contract.identity.client_may_supply_account, false);
@@ -205,6 +209,28 @@ test("all public schemas compile under JSON Schema 2020-12", async () => {
       "scope.schema.json"
     ]
   );
+});
+
+test("recall permits up to 20 scored results without extending stored memories", async () => {
+  const { ajv } = await compilePublicSchemas();
+  const validateRequest = ajv.getSchema(`${SCHEMA_BASE}recall-request.schema.json`);
+  const request = await loadJson("fixtures/v1/positive/recall-request.json");
+  assert.equal(validateRequest({ ...request, limit: 20, include_scores: true }), true);
+  for (const invalid of [{ limit: 0 }, { limit: 21 }, { limit: 1.5 }, { include_scores: "true" }, { score: 0 }]) {
+    assert.equal(validateRequest({ ...request, ...invalid }), false);
+  }
+
+  const validateResponse = ajv.getSchema(`${SCHEMA_BASE}recall-response.schema.json`);
+  const response = await loadJson("fixtures/v1/positive/recall-response.json");
+  const result = { ...response.results[0], score: 0.8754 };
+  assert.equal(validateResponse({ ...response, results: Array(20).fill(result) }), true);
+  assert.equal(validateResponse({ ...response, results: Array(21).fill(result) }), false);
+  assert.equal(validateResponse({ ...response, results: [{ ...result, score: -1 }] }), false);
+  assert.equal(validateResponse({ ...response, results: [{ ...result, extra: 1 }] }), false);
+  assert.equal(ajv.validate(`${SCHEMA_BASE}memory.schema.json`, result), false);
+  const transition = await loadJson("fixtures/v1/positive/replace-transition.json");
+  transition.current.score = 0;
+  assert.equal(ajv.validate(`${SCHEMA_BASE}replace-transition.schema.json`, transition), false);
 });
 
 test("public error responses reject undeclared nested detail data", async () => {

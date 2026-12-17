@@ -53,8 +53,8 @@ test('generated projection is marked, atomic, and stale-detectable', {
 
 test('projection applies no sensitivity behavior that the frozen recall contract cannot express', () => {
   const memorySchema = JSON.parse(readFileSync(new URL('../../schemas/v1/memory.schema.json', import.meta.url), 'utf8'));
-  assert.equal(memorySchema.additionalProperties, false);
-  assert.equal(memorySchema.properties.sensitive, undefined);
+  assert.equal(memorySchema.unevaluatedProperties, false);
+  assert.equal(memorySchema.$defs.activeMemory.properties.sensitive, undefined);
 
   // Even an out-of-contract property must not silently create an authority rule.
   const unsupportedSensitivity = { ...mem, sensitive: true };

@@ -97,7 +97,7 @@
         "proposal_request_max_bytes": 12288,
         "recall_keys_maximum": 20,
         "recall_limit_default": 3,
-        "recall_limit_maximum": 5,
+        "recall_limit_maximum": 20,
         "recall_limit_minimum": 1,
         "recall_query_max_unicode_scalars": 1024,
         "recall_request_max_bytes": 8192,

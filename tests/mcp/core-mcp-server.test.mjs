@@ -401,6 +401,14 @@ test('generic MCP client completes handshake, tools/list, and all three calls th
   ]);
   assert.equal(listed.tools.some(({ name }) => /write|approve|reject|delete|restore|resolve/i.test(name)), false);
   const recallTool = listed.tools.find(({ name }) => name === 'memory_recall');
+  const { limit, include_scores } = recallTool.inputSchema.properties;
+  assert.deepEqual([limit.type, limit.minimum, limit.maximum, limit.default], ['integer', 1, 20, 3]);
+  assert.deepEqual([include_scores.type, include_scores.default], ['boolean', false]);
+  assert.equal(recallTool.inputSchema.required.includes('include_scores'), false);
+  assert.equal(recallTool.outputSchema.properties.results.maxItems, 20);
+  const result = recallTool.outputSchema.$defs.result;
+  assert.deepEqual(result.properties.score, { type: 'number', minimum: 0 });
+  assert.equal(result.required.includes('score'), false);
   const governedKinds = ['fact', 'preference', 'decision', 'rule', 'context'];
   assert.equal(recallTool.inputSchema.properties.kinds.maxItems, governedKinds.length);
   assert.deepEqual(recallTool.inputSchema.$defs.common.$defs.memoryKind.enum, governedKinds);
@@ -653,6 +661,27 @@ test('oversized calls and unknown fourth tools fail before gaining authority', a
   await assert.rejects(client.callTool({ name: 'memory_approve', arguments: {} }),
     (error) => error.code === ProtocolErrorCode.InvalidParams);
   assert.equal(transportCalls, 0);
+});
+
+test('memory_recall forwards the score opt-in and returns ranked and unranked scores', async (t) => {
+  const request = { ...recallRequest(), limit: 20, include_scores: true };
+  const body = recallResponse();
+  body.results = [0.8754, 0].map((score, index) => ({
+    record_id: `record_${index}`, key: null, kind: 'fact', scope: USER, content: 'Ada', score,
+    status: 'active', persisted: true, approval_status: 'approved', version: null,
+    provenance: { type: 'lucy_canonical', record_id: `record_${index}`, proposal_id: null, canonical_payload_hash: null, written_at: body.as_of },
+  }));
+  let payload;
+  const client = await inMemoryHarness(t, async (call) => {
+    payload = JSON.parse(call.payload);
+    return response(body);
+  });
+  const result = await client.callTool({ name: 'memory_recall', arguments: request });
+  assert.deepEqual(payload, request);
+  assert.deepEqual(result.structuredContent, body);
+  assert.deepEqual(JSON.parse(result.content[0].text), body);
+  const unexpected = await client.callTool({ name: 'memory_recall', arguments: recallRequest() });
+  assert.equal(errorPayload(unexpected).code, 'malformed_response');
 });
 
 test('MCP schemas preserve frozen inputs and advertise the strict canonical recall output', () => {

@@ -144,7 +144,7 @@ export async function verifyFrozenContract(contract) {
 }
 function digest(buffer) { return createHash("sha256").update(buffer).digest("hex"); }
 export async function currentHashes() {
-  const schemaPaths = await filesUnder("schemas/v1", ".schema.json");
+  const schemaPaths = await filesUnder("schemas", ".schema.json");
   const contractBytes = await readFile(path.join(ROOT, CONTRACT_PATH));
   const schemas = {};
   for (const schemaPath of schemaPaths) schemas[schemaPath] = digest(await readFile(path.join(ROOT, schemaPath)));

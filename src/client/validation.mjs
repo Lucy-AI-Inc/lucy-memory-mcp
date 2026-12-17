@@ -78,11 +78,16 @@ export function validateKind(kind) {
 }
 export function validateRecallRequest(request) {
   object(request, 'recall request'); noAuthority(request);
-  allowed(request, new Set(['query', 'scope', 'keys', 'kinds', 'limit']), 'recall request');
+  const fields = new Set(['query', 'scope', 'keys', 'kinds', 'limit', 'include_scores']);
+  allowed(request, fields, 'recall request');
+  for (const field of fields) {
+    if (field in request && !Object.hasOwn(request, field)) throw new ValidationFailureError(`${field} must not be inherited.`);
+  }
   bounded(request.query, 'query', { max: 1024 }); validateScope(request.scope);
-  if (request.keys !== undefined) unique(request.keys, 'keys', 20, validateKey);
-  if (request.kinds !== undefined) unique(request.kinds, 'kinds', MEMORY_KINDS.length, validateKind);
-  if (request.limit !== undefined && (!Number.isInteger(request.limit) || request.limit < 1 || request.limit > 5)) throw new ValidationFailureError('limit must be an integer between 1 and 5.');
+  if (Object.hasOwn(request, 'keys')) unique(request.keys, 'keys', 20, validateKey);
+  if (Object.hasOwn(request, 'kinds')) unique(request.kinds, 'kinds', MEMORY_KINDS.length, validateKind);
+  if (Object.hasOwn(request, 'limit') && (!Number.isInteger(request.limit) || request.limit < 1 || request.limit > 20)) throw new ValidationFailureError('limit must be an integer between 1 and 20.');
+  if (Object.hasOwn(request, 'include_scores') && typeof request.include_scores !== 'boolean') throw new ValidationFailureError('include_scores must be a boolean.');
   return request;
 }
 function commonProposal(request, keys) {
@@ -127,6 +132,7 @@ export function toRecallRequestDto(request) {
   if (Object.hasOwn(request, 'keys')) entries.push(['keys', frozenList(request.keys)]);
   if (Object.hasOwn(request, 'kinds')) entries.push(['kinds', frozenList(request.kinds)]);
   if (Object.hasOwn(request, 'limit')) entries.push(['limit', request.limit]);
+  if (Object.hasOwn(request, 'include_scores')) entries.push(['include_scores', request.include_scores]);
   return frozenRecord(entries);
 }
 export function toProposalRequestDto(request) {
@@ -142,9 +148,20 @@ export function toProposalStatusRequestDto(request) {
   validateProposalStatusRequest(request);
   return frozenRecord([['proposal_id', request.proposal_id]]);
 }
+export function validateRecallResults(results, request) {
+  if (results.length > (request.limit ?? 3)) throw new MalformedResponseError('Recall response exceeds the requested limit.');
+  for (const result of results) {
+    if (request.include_scores === true) {
+      if (!Object.hasOwn(result, 'score') || !Number.isFinite(result.score) || result.score < 0) throw new MalformedResponseError('Recall result requires a finite non-negative score.');
+    } else if ('score' in result) {
+      throw new MalformedResponseError('Recall result includes an unrequested score.');
+    }
+  }
+}
 export function validateRecallResponse(value, request) {
   malformedUnlessValid('recall-response', value, 'recall response');
   if (request && !matchesScope(value.scope, request.scope)) throw new MalformedResponseError('Recall response scope does not match the request.');
+  if (request) validateRecallResults(value.results, request);
   for (const memory of value.results) {
     const receipt = memory.receipt;
     if (!matchesScope(value.scope, memory.scope) || memory.id !== receipt.memory_id || memory.version !== receipt.memory_version

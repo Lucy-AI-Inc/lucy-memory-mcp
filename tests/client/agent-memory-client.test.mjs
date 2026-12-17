@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import * as api from '../../src/client/index.mjs';
+import { toRecallRequestDto } from '../../src/client/validation.mjs';
 
 const {
   AgentMemoryClient, AuthenticationFailureError, AuthorizationFailureError, InternalLucyError, InvalidKeyError,
@@ -83,8 +84,8 @@ test('canonical recall defaults an omitted limit to the contract value of 3', as
   await assert.rejects(makeClient(async () => reply(canonicalRecallResults(4))).recallCanonical(request), MalformedResponseError);
 });
 
-test('canonical recall enforces explicit limits 1 through 5 without retries or fallback', async () => {
-  for (const limit of [1, 2, 3, 4, 5]) {
+test('canonical recall enforces explicit limits 1 through 20 without retries or fallback', async () => {
+  for (let limit = 1; limit <= 20; limit++) {
     const request = requestJson({ scope: USER, query: 'Ada', limit });
     const accepted = canonicalRecallResults(limit);
     const wire = capture(accepted);
@@ -94,6 +95,73 @@ test('canonical recall enforces explicit limits 1 through 5 without retries or f
     await assert.rejects(makeClient(async () => reply(canonicalRecallResults(limit + 1))).recallCanonical(request), MalformedResponseError);
   }
 });
+
+test('recall DTO forwards only explicit boolean score options and rejects invalid limits', () => {
+  const request = { query: 'Ada', scope: USER };
+  for (const include_scores of [true, false]) {
+    assert.equal(toRecallRequestDto({ ...request, include_scores }).include_scores, include_scores);
+  }
+  for (const field of ['keys', 'kinds', 'limit', 'include_scores']) {
+    assert.throws(() => toRecallRequestDto({ ...request, [field]: undefined }), ValidationFailureError);
+  }
+  for (const include_scores of ['true', 1, null]) {
+    assert.throws(() => toRecallRequestDto({ ...request, include_scores }), ValidationFailureError);
+  }
+  for (const limit of [0, 21, 1.5, '3', null]) {
+    assert.throws(() => toRecallRequestDto({ ...request, limit }), ValidationFailureError);
+  }
+  assert.throws(() => toRecallRequestDto({ ...request, include_score: true }), ValidationFailureError);
+});
+
+test('recall rejects inherited request fields', () => {
+  const fields = { query: 'Ada', scope: USER, keys: ['profile.name'], kinds: ['fact'], limit: 1, include_scores: true };
+  for (const field of Object.keys(fields)) {
+    const { [field]: value, ...request } = fields;
+    assert.throws(() => api.validateRecallRequest(Object.assign(Object.create({ [field]: value }), request)), ValidationFailureError);
+    assert.equal(Object.hasOwn(Object.prototype, field), false);
+    Object.defineProperty(Object.prototype, field, { value, configurable: true });
+    try {
+      assert.throws(() => api.validateRecallRequest(request), ValidationFailureError, field);
+    } finally {
+      delete Object.prototype[field];
+    }
+  }
+});
+
+test('v1 recall enforces both the default and the requested result limit', () => {
+  const body = fixture('positive/recall-response');
+  const request = { query: 'indentation', scope: body.scope };
+  for (const limit of [undefined, 1, 6, 20]) {
+    const results = Array(limit ?? 3).fill(body.results[0]);
+    api.validateRecallResponse({ ...body, results }, { ...request, limit });
+    results.push(body.results[0]);
+    assert.throws(() => api.validateRecallResponse({ ...body, results }, { ...request, limit }), MalformedResponseError);
+  }
+});
+
+for (const [name, validate, body] of [
+  ['v1', api.validateRecallResponse, fixture('positive/recall-response')],
+  ['canonical', api.validateCanonicalRecallResponse, canonicalRecall()],
+]) {
+  test(`${name} recall requires scores on every result only when requested`, () => {
+    const request = { query: 'profile', scope: body.scope };
+    const scored = { ...request, include_scores: true };
+    const [item] = body.results;
+    const ranked = { ...item, score: 0.8754 };
+    const inherited = Object.assign(Object.create({ score: 0 }), item);
+    const response = { ...body, results: [ranked, { ...item, score: 0 }] };
+    assert.equal(validate(response, scored), response);
+    for (const options of [request, { ...request, include_scores: false }]) {
+      assert.equal(validate(body, options), body);
+      assert.throws(() => validate(response, options), MalformedResponseError);
+      assert.throws(() => validate({ ...body, results: [inherited] }, options), MalformedResponseError);
+      assert.throws(() => validate({ ...body, results: [{ ...item, score: undefined }] }, options), MalformedResponseError);
+    }
+    for (const invalid of [item, inherited, ...[-1, NaN, Infinity, '0', null].map((score) => ({ ...item, score }))]) {
+      assert.throws(() => validate({ ...body, results: [ranked, invalid] }, scored), MalformedResponseError);
+    }
+  });
+}
 
 test('propose and proposal-status expose only the three frozen operations', async () => {
   const pending = fixture('positive/proposal-pending');
