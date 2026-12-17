@@ -1,7 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { chmodSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
-import { isDeepStrictEqual } from 'node:util';
 import formats from 'ajv-formats';
 import { normalizeBaseUrl } from '../client/http-transport.mjs';
 
@@ -113,7 +112,8 @@ export function editJson(text, entry, account, platform) {
 export function editToml(text, entry, account, platform) {
   // Consume complete statements: a multiline value can contain convincing table headers.
   const invalid = new Error('Invalid or unsupported TOML'), offset = () => text.length - rest.length;
-  const httpFields = ['url', 'bearer_token', 'bearer_token_env_var', 'http_headers', 'env_http_headers', 'scopes', 'oauth_resource'];
+  const stdioFields = ['command', 'args', 'env_vars', 'cwd', 'enabled', 'startup_timeout_sec', 'startup_timeout_ms',
+    'tool_timeout_sec', 'enabled_tools', 'disabled_tools'];
   const root = new Map(), nl = text.match(/\r?\n/)?.[0] ?? '\n', edits = [];
   const finalNewline = !text || text.endsWith('\n');
   let rest = text, scope = root, table = [], owned = false, output = '';
@@ -212,17 +212,15 @@ export function editToml(text, entry, account, platform) {
       const array = header === '[[';
       if (!take(array ? /^\]\]/ : /^\]/)) throw invalid;
       owned = table[0] === 'mcp_servers' && table[1] === 'lucy';
-      if (owned && (httpFields.includes(table[2]) || (table[2] === 'env' && table.length > 3))) throw unmanaged;
+      if (owned && table.length !== 2 && !(table.length === 3 && table[2] === 'env')) throw unmanaged;
       if (array && table[0] === 'mcp_servers' && (table.length === 1 || owned)) throw invalid;
-      if (owned && table.length !== 2 && !(table.length === 3 && table[2] === 'env')) throw invalid;
       node = declare(root, array ? 'array' : 'table', table);
       scope = node.keys;
     } else if (!comment) {
       const parts = key(), [group, server] = [...table, ...parts];
       if (group === 'mcp_servers' && server === undefined) throw invalid;
       if (!owned && group === 'mcp_servers' && server === 'lucy') throw unmanaged;
-      if (owned && table.length === 2 && (parts[0] === 'env' || httpFields.includes(parts[0]))) throw unmanaged;
-      if (owned && table.length === 2 && parts.length > 1 && ['command', 'args'].includes(parts[0])) throw invalid;
+      if (owned && table.length === 2 && (parts.length !== 1 || !stdioFields.includes(parts[0]))) throw unmanaged;
       node = declare(scope, 'key', parts);
       if (owned && table.length === 3 && (parts.length > 1 || typeof node.value !== 'string')) throw unmanaged;
     }
@@ -242,32 +240,38 @@ export function editToml(text, entry, account, platform) {
       edits.push([from, to, comment && text.slice(from, end).match(/^[ \t]*/)[0] + comment]);
     }
   }
-  if (!entry) return finalNewline ? output : output.replace(/\r?\n$/, '');
-  // Codex clears the session variables needed by secret-tool unless explicitly forwarded.
-  const session = platform === 'linux' ? ['DBUS_SESSION_BUS_ADDRESS', 'XDG_RUNTIME_DIR', 'DISPLAY'] : [];
-  const { env: vars, ...fields } = entry, forwarded = server?.keys.get('env_vars');
+  const forwarded = server?.keys.get('env_vars'), seen = new Set();
   if (forwarded) {
-    if (!Array.isArray(forwarded.value)) throw invalid;
-    const seen = new Set();
-    for (const { start, end, value, comma } of forwarded.value) {
-      const name = value instanceof Map ? value.get('name')?.value : value;
-      if (typeof name !== 'string') throw invalid;
-      if (conflicts.includes(envName(name, platform)) || (platform === 'linux' && seen.has(name))) {
+    if (!Array.isArray(forwarded.value)) throw unmanaged;
+    for (const { start, end, value: name, comma } of forwarded.value) {
+      if (typeof name !== 'string' || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(name) || conflicts.includes(envName(name, platform))) throw unmanaged;
+      if (entry && platform === 'linux' && seen.has(name)) {
         edits.push([start, end, '']);
         if (comma) edits.push([comma, comma + 1, '']);
       } else seen.add(name);
     }
+  }
+  if (!entry) return finalNewline ? output : output.replace(/\r?\n$/, '');
+  // Codex clears the session variables needed by secret-tool unless explicitly forwarded.
+  const session = platform === 'linux' ? ['DBUS_SESSION_BUS_ADDRESS', 'XDG_RUNTIME_DIR', 'DISPLAY'] : [];
+  const { env: vars, ...fields } = entry;
+  if (forwarded) {
     const missing = session.filter((name) => !seen.has(name)), at = forwarded.start + 1;
     if (missing.length) edits.push([at, at, JSON.stringify(missing).slice(1, -1) + (seen.size ? ',' : '')]);
   } else if (session.length) fields.env_vars = session;
+  const encode = (value) => JSON.stringify(value).replaceAll('\x7f', '\\u007F');
   for (const [node, suffix, values] of [[server, '', fields], [env, '.env', vars]]) {
     let missing = '';
     for (const [key, value] of Object.entries(values)) {
       const field = node?.keys.get(key), current = field?.value;
-      if (isDeepStrictEqual(Array.isArray(current) ? current.map((item) => item.value) : current, value)) continue;
-      const raw = JSON.stringify(value).replaceAll('\x7f', '\\u007F');
-      if (field) edits.push([field.start, field.end, raw]);
-      else missing += `${key} = ${raw}${nl}`;
+      if (current === value) continue;
+      if (Array.isArray(value) && Array.isArray(current) && current.length === value.length
+          && current.every((item) => typeof item.value === 'string')) {
+        for (const [i, item] of current.entries()) {
+          if (item.value !== value[i]) edits.push([item.start, item.end, encode(value[i])]);
+        }
+      } else if (field) edits.push([field.start, field.end, encode(value)]);
+      else missing += `${key} = ${encode(value)}${nl}`;
     }
     if (!missing) continue;
     if (node?.to === undefined) text += (text && !text.endsWith('\n') ? nl : '') + `[mcp_servers.lucy${suffix}]${nl}` + missing;
