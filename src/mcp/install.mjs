@@ -6,11 +6,11 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { AgentMemoryClient } from '../client/client.mjs';
 import { createLucyHttpTransport } from '../client/http-transport.mjs';
-import { baseUrlMismatch, editJson, invalidPermissions, mismatch, unmanaged, writeAtomic } from './client-config.mjs';
+import { baseUrlMismatch, editJson, editToml, invalidPermissions, mismatch, unmanaged, writeAtomic } from './client-config.mjs';
 import { McpLifecycleError } from './lifecycle.mjs';
 import { invalidRoot, secureStore } from './secure-store.mjs';
 
-const usage = 'Usage: lucy-memory-mcp install --client <claude|cursor> [--base-url <https URL>]\n       lucy-memory-mcp uninstall --client <claude|cursor>';
+const usage = 'Usage: lucy-memory-mcp install --client <claude|cursor|codex> [--base-url <https URL>]\n       lucy-memory-mcp uninstall --client <claude|cursor|codex>';
 
 async function readToken(stdin, stderr) {
   const { isTTY, isRaw } = stdin;
@@ -46,7 +46,7 @@ export async function runInstaller([action, ...args], {
     const install = action === 'install', string = { type: 'string', multiple: true };
     const { values } = parseArgs({ args, options: { client: string, 'base-url': string } });
     const client = values.client?.[0], urls = values['base-url'] ?? [];
-    if ((!install && action !== 'uninstall') || !['claude', 'cursor'].includes(client)
+    if ((!install && action !== 'uninstall') || !['claude', 'cursor', 'codex'].includes(client)
         || values.client.length !== 1 || urls.length > (install ? 1 : 0)) throw new Error(usage);
     const baseUrl = urls[0] ?? 'https://www.trylucy.ai', url = new URL(baseUrl);
     if (!/^https?:\/\//i.test(baseUrl) || /[\s?#]/.test(baseUrl) || url.username || url.password) throw new Error(usage);
@@ -58,9 +58,12 @@ export async function runInstaller([action, ...args], {
     if (install && !token) throw new Error(failure);
     if (urls.length && baseUrl.includes(token)) return fail('Do not include the API key in the base URL.');
     failure = 'Cannot read client config. Check file format and permissions.';
+    const toml = client === 'codex';
     let config;
-    if (client === 'claude') {
-      // Claude Code normalizes parent segments before following symlinks.
+    // Codex and Claude Code normalize parent segments before following symlinks.
+    if (toml) {
+      config = join(environment.CODEX_HOME || join(home, '.codex'), 'config.toml');
+    } else if (client === 'claude') {
       const custom = environment.CLAUDE_CONFIG_DIR, root = custom || home;
       const legacy = join(root, custom ? '' : '.claude', '.config.json');
       config = lstatSync(legacy, { throwIfNoEntry: false }) ? legacy : join(root, '.claude.json');
@@ -74,7 +77,7 @@ export async function runInstaller([action, ...args], {
     }
     mkdirSync(dirname(config), { recursive: true, mode: 0o700 });
     const parent = realpathSync.native(dirname(config)), resolved = join(parent, basename(config));
-    const path = client === 'claude' ? config : resolved, lockPath = `${resolved}.lucy.lock`;
+    const path = client === 'cursor' ? resolved : config, lockPath = `${resolved}.lucy.lock`;
     signals.on('SIGINT', interrupt).on('SIGTERM', interrupt);
     try {
       const fd = openSync(lockPath, 'wx', 0o600);
@@ -92,9 +95,10 @@ export async function runInstaller([action, ...args], {
     const stat = lstatSync(path, { throwIfNoEntry: false });
     if (stat && !stat.isFile()) throw new Error(failure);
     if (stat && platform !== 'win32' && !(stat.mode & 0o222)) return fail('Client config is read-only.');
-    const raw = stat ? new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(readFileSync(path)) : '{}\n';
+    const raw = stat ? new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(readFileSync(path)) : toml ? '' : '{}\n';
     const bom = raw.startsWith('\uFEFF') ? '\uFEFF' : '', text = raw.slice(bom.length);
-    const updated = editJson(text, entry, account, platform);
+    if (toml) failure = 'Invalid or unsupported TOML. Check the client config and use [mcp_servers.lucy] for Lucy.';
+    const updated = (toml ? editToml : editJson)(text, entry, account, platform);
     const store = { platform, home, environment, run }, storeError = new McpLifecycleError('SECURE_STORE_ERROR').message;
     function verifyConfig() {
       failure = 'Unable to update client config. Check for changes or permission errors and retry.';

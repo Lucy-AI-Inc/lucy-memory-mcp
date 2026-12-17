@@ -14,7 +14,7 @@ Keep `LUCY_MEMORY_TOKEN` in the host's secret store or protected process environ
 
 ## One-step install
 
-Quit the client, then run `lucy-memory-mcp install --client claude`. Use `claude` for Claude Code or `cursor` for Cursor.
+Quit the client, then run `lucy-memory-mcp install --client claude`. Use `claude` for Claude Code, `cursor` for Cursor, or `codex` for Codex. Codex uses `~/.codex/config.toml` unless `CODEX_HOME` specifies an absolute config directory.
 
 Enter your API key at the hidden prompt or pipe it from a secret manager on stdin. Never pass it as an argument. The installer uses macOS Keychain, Linux `secret-tool` or Windows current-user DPAPI. If unavailable, configure stdio manually with `LUCY_MEMORY_TOKEN` in the host environment. At startup, an inherited `LUCY_MEMORY_TOKEN` takes precedence over the stored key.
 
