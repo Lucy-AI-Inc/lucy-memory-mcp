@@ -10,6 +10,8 @@ export const mismatch = new Error('Account belongs to another profile. Remove th
 export const baseUrlMismatch = new Error('To change the base URL, run uninstall for this client first.');
 export const invalidPermissions = new Error('Check LUCY_MEMORY_PERMISSIONS in the client config before reinstalling.');
 const conflicts = ['LUCY_MEMORY_TOKEN', 'LUCY_MEMORY_TRANSPORT_MODULE'];
+const managedEnv = [...conflicts, 'LUCY_MEMORY_TOKEN_SOURCE', 'LUCY_MEMORY_TOKEN_ACCOUNT',
+  'LUCY_MEMORY_BASE_URL', 'LUCY_MEMORY_PERMISSIONS', 'LUCY_MEMORY_ALLOW_INSECURE_LOOPBACK'];
 const envName = (key, platform) => platform === 'win32' ? key.toUpperCase() : key;
 const PUBLIC_PERMISSIONS = new Set(['memory:read', 'memory:propose']);
 
@@ -76,7 +78,7 @@ function checkEnv(env, entry, account, platform, checkDuplicate) {
       try { previous = normalizeBaseUrl(env[key], true); } catch { throw baseUrlMismatch; }
       if (previous !== requested) throw baseUrlMismatch;
     }
-    if (conflicts.includes(name) || (key !== name && Object.hasOwn(vars, name))) remove.push(key);
+    if (conflicts.includes(name) || (key !== name && managedEnv.includes(name))) remove.push(key);
   }
   return remove;
 }
@@ -115,10 +117,11 @@ export function editToml(text, entry, account, platform) {
   const root = new Map(), nl = text.match(/\r?\n/)?.[0] ?? '\n', edits = [];
   const validEnvName = /^[A-Za-z_][A-Za-z0-9_]*$/;
   const finalNewline = !text || text.endsWith('\n');
-  let rest = text, scope = root, table = [], owned = false, output = '';
+  const space = /^(?:[ \t\r\n]|#[^\r\n]*)+/, maxDepth = 80; // Codex limits both dotted keys and nested values.
+  let rest = text, scope = root, table = [], owned = false, output = '', depth = 0;
   if (/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]|\r(?!\n)/.test(text)) throw invalid;
   function validStdio(name, value) {
-    if (name === 'command' || name === 'cwd') return typeof value === 'string';
+    if (name === 'command' || name === 'cwd') return typeof value === 'string' && !value.includes('\0');
     if (name === 'enabled' || name === 'required') return typeof value === 'boolean';
     if (name === 'startup_timeout_ms') return typeof value === 'bigint' && value >= 0n;
     if (name === 'startup_timeout_sec' || name === 'tool_timeout_sec')
@@ -132,9 +135,10 @@ export function editToml(text, entry, account, platform) {
     return token;
   }
   function basic(token) {
-    return token.replace(/\\(?:["\\bfnrt]|u[\da-fA-F]{4}|U[\da-fA-F]{8}|[ \t]*\r?\n[ \t\r\n]*)?/g, (escape) => {
+    return token.replace(/\\(?:["\\befnrt]|x[\da-fA-F]{2}|u[\da-fA-F]{4}|U[\da-fA-F]{8}|[ \t]*\r?\n[ \t\r\n]*)?/g, (escape) => {
       if (escape === '\\') throw invalid;
       if (escape.includes('\n')) return '';
+      if (escape === '\\e') return '\x1b';
       if (escape.length === 2) return JSON.parse(`"${escape}"`);
       const point = parseInt(escape.slice(2), 16);
       if (point > 0x10ffff || (point >= 0xd800 && point <= 0xdfff)) throw invalid;
@@ -146,7 +150,7 @@ export function editToml(text, entry, account, platform) {
     do {
       take(/^[ \t]+/);
       const part = take(/^(?:[\w-]+|'[^'\r\n]*'|"(?:\\[^\r\n]|[^"\\\r\n])*")/);
-      if (!part) throw invalid;
+      if (!part || parts.length >= maxDepth) throw invalid;
       parts.push(part[0] === '"' ? basic(part).slice(1, -1) : part[0] === "'" ? part.slice(1, -1) : part);
       take(/^[ \t]+/);
     } while (take(/^\./));
@@ -162,7 +166,9 @@ export function editToml(text, entry, account, platform) {
     const name = parts.at(-1), previous = scope.get(name);
     // A header can fill an implicit parent; each array element starts a fresh scope.
     if (previous && !(kind === 'table' && !previous.kind) && !(kind === 'array' && previous.kind === 'array')) throw invalid;
+    if (depth) take(space);
     if (kind === 'key' && !take(/^=[ \t]*/)) throw invalid;
+    if (depth) take(space);
     const node = kind === 'key' ? { kind, start: offset(), value: value(), end: offset() }
       : { kind, keys: previous && kind === 'table' ? previous.keys : new Map() };
     scope.set(name, node);
@@ -171,19 +177,20 @@ export function editToml(text, entry, account, platform) {
   function value() {
     const open = take(/^[\[{]/);
     if (open) {
+      if (++depth > maxDepth) throw invalid;
       const array = open === '[', items = array ? [] : new Map(), close = array ? /^\]/ : /^\}/;
-      const space = array ? /^(?:[ \t\r\n]|#[^\r\n]*)+/ : /^[ \t]+/;
       take(space);
       while (!take(close)) {
-        if (array) items.push({ start: offset(), value: value(), end: offset() });
-        else declare(items, 'key', key());
+        const start = offset(), item = array ? { start, value: value(), end: offset() } : declare(items, 'key', key());
+        if (array) items.push(item);
+        else item.from = start;
         take(space);
         if (take(close)) break;
         if (!take(/^,/)) throw invalid;
-        if (array) items.at(-1).comma = offset() - 1;
+        item.comma = offset() - 1;
         take(space);
-        if (!array && rest.startsWith('}')) throw invalid;
       }
+      depth--;
       return items;
     } else if (/^["']/.test(rest)) {
       const multi = /^(?:"""|''')/.test(rest);
@@ -195,12 +202,12 @@ export function editToml(text, entry, account, platform) {
     } else if (!take(/^[+-]?(?:inf|nan)/)) {
       const bool = take(/^(?:true|false)/);
       if (bool) return bool === 'true';
-      const date = take(/^\d{4}-\d\d-\d\d(?:[Tt ]\d\d:\d\d:\d\d(?:\.\d+)?(?:[Zz]|[+-]\d\d:\d\d)?)?/);
-      const time = date || take(/^\d\d:\d\d:\d\d(?:\.\d+)?/);
-      if (time) {
-        const clock = date ? date.slice(11) : time;
-        if (clock && !/^(?:[01]\d|2[0-3]):[0-5]\d:(?:[0-5]\d|60)/.test(clock)) throw invalid;
-        if (!formats.get(!date ? 'iso-time' : date.length === 10 ? 'date' : 'iso-date-time').validate(time)) throw invalid;
+      const date = take(/^\d{4}-\d\d-\d\d/);
+      if (date && !formats.get('date').validate(date)) throw invalid;
+      if (date && !take(/^[Tt ](?=\d\d:)/)) return;
+      if (date || /^\d\d:/.test(rest)) {
+        if (!take(/^(?:[01]\d|2[0-3]):[0-5]\d(?::(?:[0-5]\d|60)(?:\.\d+)?)?/)) throw invalid;
+        if (date) take(/^(?:[Zz]|[+-](?:[01]\d|2[0-3]):[0-5]\d)/);
         return;
       }
       const radix = take(/^(?:0x[\da-fA-F](?:_?[\da-fA-F])*|0o[0-7](?:_?[0-7])*|0b[01](?:_?[01])*)/);
@@ -223,7 +230,7 @@ export function editToml(text, entry, account, platform) {
       if (!take(array ? /^\]\]/ : /^\]/)) throw invalid;
       owned = table[0] === 'mcp_servers' && table[1] === 'lucy';
       if (owned && table.length !== 2 && !(table.length === 3 && table[2] === 'env')) throw unmanaged;
-      if (array && table[0] === 'mcp_servers' && (table.length === 1 || owned)) throw invalid;
+      if (array && table[0] === 'mcp_servers' && (table.length <= 2 || owned)) throw invalid;
       node = declare(root, array ? 'array' : 'table', table);
       scope = node.keys;
     } else if (!comment) {
@@ -231,9 +238,12 @@ export function editToml(text, entry, account, platform) {
       if (group === 'mcp_servers' && server === undefined) throw invalid;
       node = declare(scope, 'key', parts);
       if (!owned && group === 'mcp_servers' && server === 'lucy') throw unmanaged;
+      if (group === 'mcp_servers' && table.length + parts.length === 2 && !(node.value instanceof Map)) throw invalid;
       if (owned && parts.length !== 1) throw unmanaged;
-      if (owned && (table.length === 2 ? !validStdio(parts[0], node.value)
-        : !validEnvName.test(parts[0]) || typeof node.value !== 'string' || node.value.includes('\0'))) throw unmanaged;
+      if (owned && table.length === 2) {
+        if (parts[0] === 'env' && node.value instanceof Map) node.keys = node.value;
+        else if (!validStdio(parts[0], node.value)) throw unmanaged;
+      }
     }
     if (take(/^[ \t]*(?:#[^\r\n]*)?(?:\r?\n|$)/) === undefined) throw invalid;
     if (node && owned) {
@@ -244,17 +254,28 @@ export function editToml(text, entry, account, platform) {
   const server = root.get('mcp_servers')?.keys.get('lucy'), env = server?.keys.get('env');
   if (server) {
     if (!env) throw unmanaged;
-    const values = Object.fromEntries([...env.keys].map(([key, node]) => [key, node.value]));
+    const values = Object.create(null);
+    for (const [key, { value }] of env.keys) {
+      if (!validEnvName.test(key) || typeof value !== 'string' || value.includes('\0')) throw unmanaged;
+      values[key] = value;
+    }
     const drop = checkEnv(values, entry, account, platform);
     if (entry) for (const key of drop) {
-      const { from, end, to } = env.keys.get(key), comment = text.slice(end, to).trimStart();
-      edits.push([from, to, comment && text.slice(from, end).match(/^[ \t]*/)[0] + comment]);
+      const { from, end, to, comma } = env.keys.get(key);
+      if (env.value instanceof Map) {
+        edits.push([from, end, '']);
+        if (comma) edits.push([comma, comma + 1, '']);
+      } else {
+        const comment = text.slice(end, to).trimStart();
+        edits.push([from, to, comment && text.slice(from, end).match(/^[ \t]*/)[0] + comment]);
+      }
     }
   }
   const forwarded = server?.keys.get('env_vars'), seen = new Set();
   if (forwarded) {
+    const blocked = platform === 'win32' ? managedEnv : conflicts;
     for (const { start, end, value: name, comma } of forwarded.value) {
-      if (!validEnvName.test(name) || conflicts.includes(envName(name, platform))) throw unmanaged;
+      if (!validEnvName.test(name) || blocked.includes(envName(name, platform))) throw unmanaged;
       if (entry && platform === 'linux' && seen.has(name)) {
         edits.push([start, end, '']);
         if (comma) edits.push([comma, comma + 1, '']);
@@ -271,6 +292,7 @@ export function editToml(text, entry, account, platform) {
   } else if (session.length) fields.env_vars = session;
   const encode = (value) => JSON.stringify(value).replaceAll('\x7f', '\\u007F');
   for (const [node, suffix, values] of [[server, '', fields], [env, '.env', vars]]) {
+    const inline = node?.value instanceof Map;
     let missing = '';
     for (const [key, value] of Object.entries(values)) {
       const field = node?.keys.get(key), current = field?.value;
@@ -289,10 +311,11 @@ export function editToml(text, entry, account, platform) {
           edits.push([at, at, (last ? ',' : '') + encode(value.slice(current.length)).slice(1, -1)]);
         }
       } else if (field) edits.push([field.start, field.end, encode(value)]);
-      else missing += `${key} = ${encode(value)}${nl}`;
+      else missing += `${key} = ${encode(value)}${inline ? ', ' : nl}`;
     }
     if (!missing) continue;
-    if (node?.to === undefined) text += (text && !text.endsWith('\n') ? nl : '') + `[mcp_servers.lucy${suffix}]${nl}` + missing;
+    if (inline) edits.push([node.start + 1, node.start + 1, missing]);
+    else if (node?.to === undefined) text += (text && !text.endsWith('\n') ? nl : '') + `[mcp_servers.lucy${suffix}]${nl}` + missing;
     else edits.push([node.to, node.to, (node.to === text.length && !text.endsWith('\n') ? nl : '') + missing]);
   }
   for (const [start, end, raw] of edits.sort((a, b) => b[0] - a[0] || b[1] - a[1])) {

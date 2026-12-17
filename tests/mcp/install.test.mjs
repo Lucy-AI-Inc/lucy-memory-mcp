@@ -314,10 +314,29 @@ test('Codex edits only managed fields and preserves TOML statements, comments, B
   await cli(codex);
   assert.deepEqual([await cli(removeCodex), read(path)], ['', unterminated]);
 });
-test('Codex preserves dotted keys inside a table and alongside an explicit parent', async (t) => {
+test('Codex preserves multiline inline tables and edits only managed env values', async (t) => {
+  const { home, options, cli } = fixture(t), path = join(home, 'config.toml');
+  options.environment.CODEX_HOME = home;
+  const before = '[mcp_servers.other]\ncommand = "node"\nenv = { # keep\n  LANG = "C",\n  TZ = "UTC", # zone\n}\n';
+  writeFileSync(path, before);
+  await cli(codex);
+  const [server, env] = read(path).split('[mcp_servers.lucy.env]\n');
+  assert.ok(server.startsWith(before));
+  const inline = server + 'env = {\n  EXTRA = # keep\n    "\\e\\x41",\n  LUCY_MEMORY_ALLOW_INSECURE_LOOPBACK = "false",\n  '
+    + env.trimEnd().replaceAll('\n', ',\n  ') + ',\n}\n';
+  writeFileSync(path, inline);
+  await cli(codex);
+  assert.equal(read(path), inline);
+  writeFileSync(path, inline.replace('EXTRA', 'LUCY_MEMORY_TOKEN = "old",EXTRA').replace('"false"', '"true"'));
+  await cli(codex);
+  assert.equal(read(path), inline);
+  assert.deepEqual([await cli(removeCodex), read(path)], ['', before]);
+});
+test('Codex preserves nested inline tables, times and dotted keys alongside an explicit parent', async (t) => {
   const { home, options, cli } = fixture(t), path = join(home, 'config.toml');
   options.environment.CODEX_HOME = home;
   for (const text of [
+    'schedule = { times = [07:32, 12:00:60.01, 1979-05-27T07:32-08:00], # keep\n nested = {\n x = 1,\n },\n}\n',
     '[mcp_servers.other]\ncommand = "node"\nenv.LANG = "C"\nenv.TZ = "UTC"\n',
     '[mcp_servers.other.env]\nLANG = "C"\n[mcp_servers.other]\ncommand = "node"\n[mcp_servers]\nthird.command = "node"\nthird.env = { LANG = "C" }\n',
   ]) {
@@ -349,6 +368,8 @@ test('Codex refuses invalid, ambiguous and unmanaged TOML before touching creden
   }
   for (const text of [
     'a = "bad\\q"', 'a = """\\uD800"""', 'a = "\\U00110000"', "a = '''missing", 'a = """missing', 'a = "missing',
+    'a = { k = 1,\n # duplicate\n "\\x6b" = 2,\n}', 'a = { k = 1\n b = 2 }', 'a = "\\x0"', 'a = 24:00', 'a = 1979-05-27T07:32+24:00',
+    `a = ${'['.repeat(81)}1${']'.repeat(81)}`, `${'a.'.repeat(80)}a = 1`, '[[mcp_servers.other]]', 'mcp_servers.other = 1',
     'a = [1,\n', 'a = { k = 1, k = 2 }', 'a = 1 garbage', '[broken', '[a.]', '[[mcp_servers]]', 'mcp_servers = { lucy = {} }',
     '[[mcp_servers.lucy]]', '[[mcp_servers.lucy.env]]', `${valid}[mcp_servers."lucy"]`, `${valid}["mcp_servers".lucy.env]`,
     `${valid}"LUCY_MEMORY_TOKEN_SOURCE" = "keychain"`,
@@ -356,7 +377,11 @@ test('Codex refuses invalid, ambiguous and unmanaged TOML before touching creden
   for (const text of ['[mcp_servers.lucy]\ncommand = "node"', 'mcp_servers.lucy = {}', `[mcp_servers]\n"lu\\u0063y".command = "node"\n${valid}`,
     `mcp_servers.lucy.env.x = 1\n${valid}`, '[mcp_servers.lucy]\nenv = {}', '[mcp_servers.lucy]\nenv.x = 1',
     `${valid}[mcp_servers.lucy.extra]`, valid.replace(id, 'bad'), valid.replace('keychain', 'other')]) await refuse(text, /not managed/);
-  for (const field of invalidCodexEnv) await refuse(`${valid}${field}\n`, /not managed/);
+  const [server, env] = valid.split('[mcp_servers.lucy.env]\n');
+  for (const field of invalidCodexEnv) {
+    await refuse(`${valid}${field}\n`, /not managed/);
+    await refuse(`${server}env = {\n${field},\n${env.replaceAll('\n', ',\n')}}`, /not managed/);
+  }
   for (const value of ['123', '[123]', '[{ name = "LANG" }]', '[{ name = "LANG", source = "bad" }]', '[""]',
     '["LANG", "1BAD"]', '["BAD-NAME"]', '["LUCY_MEMORY_TOKEN"]', '["LUCY_MEMORY_TRANSPORT_MODULE"]'])
     await refuse(valid.replace(/^env_vars = .*$/m, `env_vars = ${value}`), /not managed/);
@@ -374,13 +399,16 @@ test('Codex on Windows refuses incompatible fields and conflicting aliases befor
   for (const text of [valid + 'EXTRA = true\n', valid + 'LUCY_MEMORY_TOKEN = ["old"]\n', valid + 'EXTRA.x = "nested"\n',
     ...invalidCodexEnv.map((field) => `${valid}${field}\n`),
     valid + '[mcp_servers.lucy.http_headers]\n', valid + '[mcp_servers.lucy.env.EXTRA]\n',
-    valid.replace(/^command = .*$/m, 'command = false'), valid.replace(/^args = .*$/m, 'args = "bin"'),
+    valid.replace(/^command = .*$/m, 'command = false'), valid.replace(/^command = .*$/m, 'command = "no\\u0000de"'),
+    valid.replace(/^args = .*$/m, 'args = "bin"'),
     valid.replace(/^args = .*$/m, 'args = ["bin", 1]'),
     ...['url = "https://example.org"', 'bearer_token_env_var = "TOKEN"', 'http_headers = {}', 'env_http_headers.X = "HEADER"',
-      'cwd = false', 'enabled = "false"', 'required = 1', 'enabled_tools = 1', 'disabled_tools = ["read", false]',
+      'cwd = false', 'cwd = "work\\u0000dir"', 'enabled = "false"', 'required = 1', 'enabled_tools = 1', 'disabled_tools = ["read", false]',
       'startup_timeout_sec = "1"', 'startup_timeout_ms = true', 'startup_timeout_ms = 1.0', 'startup_timeout_ms = -1',
       'tool_timeout_sec = 1979-05-27', 'tool_timeout_sec = -1', 'startup_timeout_sec = 1e20', 'tool_timeout_sec = nan',
-      'auth = {}', 'oauth = {}', 'custom = true', 'env_vars = ["Lucy_Memory_Token"]', 'env_vars = ["lucy_memory_transport_module"]']
+      'auth = {}', 'oauth = {}', 'custom = true', 'env_vars = ["Lucy_Memory_Token"]', 'env_vars = ["lucy_memory_transport_module"]',
+      'env_vars = ["lucy_memory_base_url"]', 'env_vars = ["Lucy_Memory_Permissions"]', 'env_vars = ["Lucy_Memory_Token_Source"]',
+      'env_vars = ["lucy_memory_token_account"]', 'env_vars = ["lucy_memory_allow_insecure_loopback"]', 'env_vars = ["LUCY_MEMORY_BASE_URL"]']
       .map((field) => valid.replace('command =', `${field}\ncommand =`))]) {
     writeFileSync(path, text);
     assert.match(await cli(codex, 1, Readable.from(['new-key'])), /not managed/);
@@ -397,6 +425,10 @@ test('Codex on Windows refuses incompatible fields and conflicting aliases befor
   }
   writeFileSync(path, lower + 'Lucy_Memory_Token = "old"\nlucy_memory_transport_module = "old"\n');
   assert.deepEqual([await cli(codex), read(path)], ['Recall: passed.\n', valid]);
+  const [server, env] = lower.split('[mcp_servers.lucy.env]\n');
+  writeFileSync(path, `${server}env = {${env.trimEnd().replaceAll('\n', ',')}}\n`);
+  await cli(codex);
+  assert.deepEqual([await cli(removeCodex), read(path)], ['', '']);
 });
 test('install and uninstall refuse invalid, unmanaged, read-only or locked configs before store access', async (t) => {
   const { calls, cli, json } = fixture(t), lock = `${json}.lucy.lock`;
