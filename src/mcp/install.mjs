@@ -53,21 +53,25 @@ export async function runInstaller([action, ...args], {
     const transport = createLucyHttpTransport({ baseUrl, fetchImpl, allowInsecureLoopback: environment.LUCY_MEMORY_ALLOW_INSECURE_LOOPBACK === 'true' });
     const invalid = invalidRoot(environment, platform, client, home);
     if (invalid) return fail(`${invalid} must be an absolute path without NUL or line breaks.`);
+    const toml = client === 'codex', readError = 'Cannot read client config. Check file format and permissions.';
+    let config;
+    // Codex and Claude Code normalize parent segments before following symlinks.
+    if (toml) {
+      failure = readError;
+      config = join(environment.CODEX_HOME || join(home, '.codex'), 'config.toml');
+      if (install && lstatSync(dirname(config), { throwIfNoEntry: false }))
+        prepareConfig(config, join(realpathSync.native(dirname(config)), basename(config)));
+    }
     failure = 'Enter a non-empty API key on one line.';
     const token = install && await readToken(stdin, stderr);
     if (install && !token) throw new Error(failure);
     if (urls.length && baseUrl.includes(token)) return fail('Do not include the API key in the base URL.');
-    failure = 'Cannot read client config. Check file format and permissions.';
-    const toml = client === 'codex';
-    let config;
-    // Codex and Claude Code normalize parent segments before following symlinks.
-    if (toml) {
-      config = join(environment.CODEX_HOME || join(home, '.codex'), 'config.toml');
-    } else if (client === 'claude') {
+    failure = readError;
+    if (client === 'claude') {
       const custom = environment.CLAUDE_CONFIG_DIR, root = custom || home;
       const legacy = join(root, custom ? '' : '.claude', '.config.json');
       config = lstatSync(legacy, { throwIfNoEntry: false }) ? legacy : join(root, '.claude.json');
-    } else {
+    } else if (client === 'cursor') {
       let dir = home, missing = [];
       for (; !lstatSync(dir, { throwIfNoEntry: false }); dir = dirname(dir)) {
         if (dirname(dir) === dir || basename(dir) === '..') throw new Error(failure);
@@ -87,18 +91,25 @@ export async function runInstaller([action, ...args], {
       if (error.code === 'EEXIST') failure = `Another install is running. If none is running, delete ${lockPath} and retry.`;
       throw error;
     }
-    const account = `${client}-${createHash('sha256').update(resolved).digest('hex').slice(0, 24)}`;
-    const env = { LUCY_MEMORY_TOKEN_SOURCE: 'keychain', LUCY_MEMORY_TOKEN_ACCOUNT: account,
-      LUCY_MEMORY_PERMISSIONS: 'memory:read,memory:propose', LUCY_MEMORY_BASE_URL: baseUrl,
-      ...(url.protocol === 'http:' && { LUCY_MEMORY_ALLOW_INSECURE_LOOPBACK: 'true' }) };
-    const entry = install && { command: process.execPath, args: [fileURLToPath(new URL('./bin.mjs', import.meta.url))], env };
-    const stat = lstatSync(path, { throwIfNoEntry: false });
-    if (stat && !stat.isFile()) throw new Error(failure);
-    if (stat && platform !== 'win32' && !(stat.mode & 0o222)) return fail('Client config is read-only.');
-    const raw = stat ? new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(readFileSync(path)) : toml ? '' : '{}\n';
-    const bom = raw.startsWith('\uFEFF') ? '\uFEFF' : '', text = raw.slice(bom.length);
-    if (toml) failure = 'Invalid or unsupported TOML. Check the client config and use [mcp_servers.lucy] for Lucy.';
-    const updated = (toml ? editToml : editJson)(text, entry, account, platform);
+    function prepareConfig(path, resolved) {
+      const account = `${client}-${createHash('sha256').update(resolved).digest('hex').slice(0, 24)}`;
+      const env = { LUCY_MEMORY_TOKEN_SOURCE: 'keychain', LUCY_MEMORY_TOKEN_ACCOUNT: account,
+        LUCY_MEMORY_PERMISSIONS: 'memory:read,memory:propose', LUCY_MEMORY_BASE_URL: baseUrl,
+        ...(url.protocol === 'http:' && { LUCY_MEMORY_ALLOW_INSECURE_LOOPBACK: 'true' }) };
+      const entry = install && { command: process.execPath, args: [fileURLToPath(new URL('./bin.mjs', import.meta.url))], env };
+      const stat = lstatSync(path, { throwIfNoEntry: false });
+      if (stat && !stat.isFile()) throw new Error(failure);
+      if (stat && platform !== 'win32' && !(stat.mode & 0o222)) {
+        failure = 'Client config is read-only.';
+        throw new Error(failure);
+      }
+      const raw = stat ? new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(readFileSync(path)) : toml ? '' : '{}\n';
+      const bom = raw.startsWith('\uFEFF') ? '\uFEFF' : '', text = raw.slice(bom.length);
+      if (toml) failure = 'Invalid or unsupported TOML. Check the client config and use [mcp_servers.lucy] for Lucy.';
+      const updated = (toml ? editToml : editJson)(text, entry, account, platform);
+      return { account, stat, bom, text, updated };
+    }
+    const { account, stat, bom, text, updated } = prepareConfig(path, resolved);
     const store = { platform, home, environment, run }, storeError = new McpLifecycleError('SECURE_STORE_ERROR').message;
     function verifyConfig() {
       failure = 'Unable to update client config. Check for changes or permission errors and retry.';

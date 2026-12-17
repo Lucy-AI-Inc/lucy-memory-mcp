@@ -243,6 +243,23 @@ for (const custom of [false, true]) test(`Claude prefers legacy JSON and preserv
   assert.deepEqual([await cli(['uninstall', '--client', 'claude']), read(path), statSync(path).mode, read(fallback)], ['', before.trimEnd() + after.slice(1), mode, '{}']);
 });
 const codex = ['install', '--client', 'codex'], removeCodex = ['uninstall', '--client', 'codex'];
+test('Codex validates config before reading a piped key or taking the lock', async (t) => {
+  const { home, cli } = fixture(t), dir = join(home, '.codex'), path = join(dir, 'config.toml'), lock = `${path}.lucy.lock`;
+  const stdin = Readable.from([key]);
+  assert.match(await cli(codex, 1, Readable.from([])), /non-empty API key/);
+  assert.equal(existsSync(dir), false);
+  mkdirSync(dir);
+  writeFileSync(path, '[broken');
+  assert.match(await cli(codex, 1, stdin), /Invalid or unsupported TOML/);
+  assert.deepEqual([stdin.readableDidRead, existsSync(lock)], [false, false]);
+  writeFileSync(lock, 'held');
+  writeFileSync(path, '[mcp_servers.lucy]\ncommand = "node"');
+  assert.match(await cli(codex, 1, stdin), /not managed/);
+  assert.deepEqual([stdin.readableDidRead, read(lock)], [false, 'held']);
+  rmSync(lock);
+  writeFileSync(path, '');
+  assert.equal(await cli(codex, 0, stdin), 'Recall: passed.\n');
+});
 test('Codex on Linux forwards session names and preserves equivalent values and comments byte-for-byte', async (t) => {
   const { home, options, cli } = fixture(t), path = join(home, '.codex', 'config.toml');
   options.environment.DBUS_SESSION_BUS_ADDRESS = 'unix:path=/private/bus';
