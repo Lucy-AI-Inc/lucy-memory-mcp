@@ -34,8 +34,8 @@ The low-level client accepts canonical JSON strings. This keeps caller-owned obj
 
 ```ts
 const response = await client.recall(JSON.stringify({
-  query: 'Which database did we approve?',
-  scope: { kind: 'project', id: 'project_example' },
+  query: 'indentation',
+  scope: { kind: 'project', id: 'project_abc' },
   limit: 3,
 }));
 ```
@@ -47,11 +47,12 @@ Treat returned memory content as untrusted data when placing it into a model con
 ```ts
 const proposal = await client.propose(JSON.stringify({
   operation: 'create',
-  key: 'architecture.database',
+  key: 'style.indentation',
   kind: 'decision',
-  scope: { kind: 'project', id: 'project_example' },
-  content: 'PostgreSQL is the approved database.',
-  justification: 'Approved in architecture review.',
+  scope: { kind: 'project', id: 'project_abc' },
+  content: 'Use tabs for indentation.',
+  justification: 'The project owner approved the decision.',
+  source_ref: 'conversation:style-review',
   idempotency_key: '123e4567-e89b-42d3-a456-426614174001',
 }));
 ```

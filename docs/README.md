@@ -1,6 +1,6 @@
 # Lucy Memory MCP documentation
 
-Lucy Memory MCP connects MCP-compatible applications to Lucy's governed memory service. Start with the quickstart, then use the reference that matches your integration.
+Lucy Memory MCP connects MCP-compatible applications to the Lucy API. Start with the quickstart, then use the reference that matches your integration.
 
 ## Get started
 
@@ -22,9 +22,9 @@ Lucy Memory MCP connects MCP-compatible applications to Lucy's governed memory s
 - [Memory-first provider](provider.md)
 - [Hermes integration](hermes.md)
 
-## Develop and secure the package
+## Verify and secure your setup
 
-- [Development guide](development.md)
+- [Local setup and verification](development.md)
 - [Security model](security.md)
 - [Security reporting policy](../SECURITY.md)
 
@@ -32,7 +32,7 @@ Lucy Memory MCP connects MCP-compatible applications to Lucy's governed memory s
 
 The prose documentation explains the package, while these tracked artifacts define its exact data contract:
 
-- [Agent Memory API contract](../contracts/agent-memory-api.contract.json)
+- [Lucy API contract](../contracts/agent-memory-api.contract.json)
 - [Agent manifest](../contracts/agent-manifest.json)
 - [JSON schemas](../schemas/)
 - [Fixtures](../fixtures/)
