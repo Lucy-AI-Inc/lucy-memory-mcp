@@ -261,6 +261,21 @@ test('Codex on Linux forwards session names and preserves equivalent values and 
   await cli(codex);
   assert.ok(read(path).includes(session));
 });
+test('Codex resizes args without changing surrounding comments or whitespace', async (t) => {
+  const { home, cli } = fixture(t), path = join(home, '.codex', 'config.toml');
+  await cli(codex);
+  const installed = read(path), bin = installed.match(/^args = \[(.*)\]$/m)[1];
+  const config = (args) => installed.replace(/^args = .*$/m, () => `startup_timeout_ms = 500\nargs = [\n  # executable\n  ${args}] # keep`);
+  for (const [before, after] of [
+    ['', bin],
+    ['"old", # path\n  "extra" # option\n', `${bin} # path\n   # option\n`],
+    ['"old", # path\n  "one", "two", # options\n', `${bin}, # path\n    # options\n`],
+  ]) {
+    writeFileSync(path, config(before));
+    await cli(codex);
+    assert.equal(read(path), config(after));
+  }
+});
 test('Codex edits only managed fields and preserves TOML statements, comments, BOM, CRLF and mode', async (t) => {
   const { home, options, cli } = fixture(t), path = join(home, 'config.toml');
   options.environment.CODEX_HOME = home;
@@ -278,7 +293,8 @@ test('Codex edits only managed fields and preserves TOML statements, comments, B
   assert.ok(installed.includes('LUCY_MEMORY_BASE_URL = "https://example.org/a\\"\\u007Fb"\r\n'));
   assert.doesNotMatch(installed, /(?<!\r)\n/);
   const [, env] = installed.split('[mcp_servers.lucy.env]\r\nLUCY_MEMORY_TOKEN_SOURCE');
-  const header = `['mcp_servers' . "lu\\u0063y"] # keep\r\n`, extra = 'enabled = false\r\ncwd = "work"\r\ndisabled_tools = ["test"]\r\n';
+  const header = `['mcp_servers' . "lu\\u0063y"] # keep\r\n`, extra = 'enabled = false\r\nrequired = true\r\ncwd = "work"\r\n'
+    + 'startup_timeout_sec = 1.5\r\ntool_timeout_sec = 2\r\nenabled_tools = ["read"]\r\ndisabled_tools = ["test"]\r\n';
   const modified = before + header + extra + 'env_vars = ["LANG","DISPLAY","DISPLAY"]\r\n'
     + 'args = [\r\n "old", "extra",\r\n] # args\r\n\r\n' + after
     + '[mcp_servers.lucy.env]\r\n# local\r\nEXTRA = "keep"\r\nLUCY_MEMORY_TOKEN_SOURCE' + env.replace(',memory:propose', '')
@@ -337,7 +353,12 @@ test('Codex on Windows refuses incompatible fields and conflicting aliases befor
   calls.length = 0;
   for (const text of [valid + 'EXTRA = true\n', valid + 'LUCY_MEMORY_TOKEN = ["old"]\n', valid + 'EXTRA.x = "nested"\n',
     valid + '[mcp_servers.lucy.http_headers]\n', valid + '[mcp_servers.lucy.env.EXTRA]\n',
+    valid.replace(/^command = .*$/m, 'command = false'), valid.replace(/^args = .*$/m, 'args = "bin"'),
+    valid.replace(/^args = .*$/m, 'args = ["bin", 1]'),
     ...['url = "https://example.org"', 'bearer_token_env_var = "TOKEN"', 'http_headers = {}', 'env_http_headers.X = "HEADER"',
+      'cwd = false', 'enabled = "false"', 'required = 1', 'enabled_tools = 1', 'disabled_tools = ["read", false]',
+      'startup_timeout_sec = "1"', 'startup_timeout_ms = true', 'startup_timeout_ms = 1.0', 'startup_timeout_ms = -1',
+      'tool_timeout_sec = 1979-05-27', 'tool_timeout_sec = -1', 'startup_timeout_sec = 1e20', 'tool_timeout_sec = nan',
       'auth = {}', 'oauth = {}', 'custom = true', 'env_vars = ["Lucy_Memory_Token"]', 'env_vars = ["lucy_memory_transport_module"]']
       .map((field) => valid.replace('command =', `${field}\ncommand =`))]) {
     writeFileSync(path, text);
