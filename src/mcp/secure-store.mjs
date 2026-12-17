@@ -1,4 +1,4 @@
-import { execFile } from 'node:child_process';
+import childProcess from 'node:child_process';
 import { readFileSync, rmSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
@@ -7,16 +7,20 @@ import { McpLifecycleError } from './lifecycle.mjs';
 
 const service = 'lucy-memory-mcp';
 
-export const invalidRoot = (environment, ...names) => ['APPDATA', 'SystemRoot', ...names].find((name) => {
-  const root = environment[name];
-  return root && (!isAbsolute(root) || /[\r\n\0]/.test(root));
-});
+export function invalidRoot(environment, platform, client) {
+  const names = platform === 'win32' ? ['APPDATA', 'SystemRoot'] : [];
+  if (client === 'claude') names.push('CLAUDE_CONFIG_DIR');
+  if (client === 'codex') names.push('CODEX_HOME');
+  for (const name of names) {
+    const root = environment[name];
+    if (root && (!isAbsolute(root) || /[\r\n\0]/.test(root))) return name;
+  }
+}
 
 function runHelper(file, args, input) {
-  const env = { ...process.env };
-  delete env.LUCY_MEMORY_TOKEN;
+  const { LUCY_MEMORY_TOKEN, ...env } = process.env;
   return new Promise((resolve, reject) => {
-    const child = execFile(file, args, { env, windowsHide: true }, (error, stdout, stderr) => {
+    const child = childProcess.execFile(file, args, { env, windowsHide: true, timeout: 60_000, killSignal: 'SIGKILL' }, (error, stdout, stderr) => {
       if (error) {
         if (file === '/usr/bin/security' && ['find-generic-password', 'delete-generic-password'].includes(args[0]) && error.code === 44) return resolve();
         if (file === 'secret-tool' && ['lookup', 'clear'].includes(args[0]) && error.code === 1 && !stderr) return resolve();
@@ -55,7 +59,7 @@ export async function secureStore(action, account, {
     return run(file, [...command, '-s', service, '-a', account]);
   }
   if (platform === 'win32') {
-    if (invalidRoot(environment)) throw new McpLifecycleError('INVALID_STORE_PATH');
+    if (invalidRoot(environment, platform)) throw new McpLifecycleError('INVALID_STORE_PATH');
     const path = join(environment.APPDATA || join(home, 'AppData', 'Roaming'), service, `${account}.dpapi`);
     if (action === 'clear') return rmSync(path, { force: true });
     const file = join(environment.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
@@ -68,9 +72,8 @@ export async function secureStore(action, account, {
     }
     const decrypt = "$ErrorActionPreference='Stop'; $s=ConvertTo-SecureString -String ([Console]::In.ReadToEnd()); [Net.NetworkCredential]::new('', $s).Password";
     let encrypted;
-    try {
-      encrypted = readFileSync(path, 'utf8');
-    } catch (error) {
+    try { encrypted = readFileSync(path, 'utf8'); }
+    catch (error) {
       if (error.code === 'ENOENT') return;
       throw error;
     }

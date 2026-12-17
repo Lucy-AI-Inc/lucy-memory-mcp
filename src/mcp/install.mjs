@@ -48,7 +48,7 @@ export async function runInstaller([action, ...args], {
   home = homedir(), environment = process.env, platform = process.platform, run, fetchImpl,
   stdin = process.stdin, stderr = process.stderr, signals = process, writeConfig = writeAtomic,
 } = {}) {
-  let failure = usage, lock, memory, previous, interrupted = false;
+  let failure = usage, lock, memory, interrupted = false;
   const interrupt = () => { interrupted = true; };
   function fail(message) { stderr.write(`${message}\n`); return 1; }
   try {
@@ -62,20 +62,18 @@ export async function runInstaller([action, ...args], {
     if (!/^https?:\/\//i.test(baseUrl) || /[\s?#]/.test(baseUrl) || url.username || url.password) throw new Error(usage);
     const allowInsecureLoopback = environment.LUCY_MEMORY_ALLOW_INSECURE_LOOPBACK === 'true';
     const transport = createLucyHttpTransport({ baseUrl, fetchImpl, allowInsecureLoopback });
-    const invalid = invalidRoot(environment, 'CLAUDE_CONFIG_DIR', 'CODEX_HOME');
+    const invalid = invalidRoot(environment, platform, client);
     if (invalid) return fail(`${invalid} must be an absolute path without NUL or line breaks.`);
     failure = 'Enter a non-empty API key on one line.';
     const token = install && await readToken(stdin, stderr);
     if (install && !token) throw new Error(failure);
     if (urls.length && baseUrl.includes(token)) return fail('Do not include the API key in the base URL.');
     failure = 'Cannot read client config. Check file format and permissions.';
-    const { CLAUDE_CONFIG_DIR, CODEX_HOME } = environment;
-    const legacy = resolve(CLAUDE_CONFIG_DIR || resolve(home, '.claude'), '.config.json');
-    const config = {
-      claude: client === 'claude' && lstatSync(legacy, { throwIfNoEntry: false }) ? legacy : resolve(CLAUDE_CONFIG_DIR || home, '.claude.json'),
-      cursor: resolve(home, '.cursor', 'mcp.json'),
-      codex: resolve(CODEX_HOME || resolve(home, '.codex'), 'config.toml'),
-    }[client];
+    let config = resolve(home, '.cursor', 'mcp.json');
+    if (client === 'claude') {
+      const dir = environment.CLAUDE_CONFIG_DIR, legacy = resolve(dir || resolve(home, '.claude'), '.config.json');
+      config = lstatSync(legacy, { throwIfNoEntry: false }) ? legacy : resolve(dir || home, '.claude.json');
+    } else if (client === 'codex') config = resolve(environment.CODEX_HOME || resolve(home, '.codex'), 'config.toml');
     mkdirSync(dirname(config), { recursive: true, mode: 0o700 });
     const path = resolve(realpathSync(dirname(config)), basename(config));
     const lockPath = `${path}.lucy.lock`;
@@ -106,30 +104,28 @@ export async function runInstaller([action, ...args], {
     const updated = toml ? editToml(text, entry, account, platform) : editJson(text, entry, account);
     const store = { platform, home, environment, run };
     const storeError = new McpLifecycleError('SECURE_STORE_ERROR').message;
-    const writeError = 'Unable to update client config. Check for changes or permission errors and retry.';
     function verifyConfig() {
-      failure = writeError;
+      failure = 'Unable to update client config. Check for changes or permission errors and retry.';
       if (lstatSync(path, { throwIfNoEntry: false })?.ctimeMs !== stat?.ctimeMs) throw new Error(failure);
     }
-    if (install) {
-      failure = storeError;
-      previous = await secureStore('lookup', account, store);
-      verifyConfig();
-      failure = storeError;
-      await secureStore('store', account, store, token);
-    }
+    failure = storeError;
+    const previous = install && await secureStore('lookup', account, store);
+    verifyConfig();
     try {
-      verifyConfig();
+      if (install) {
+        failure = storeError;
+        await secureStore('store', account, store, token);
+        verifyConfig();
+      }
       if (text !== updated) writeConfig(path, bom + updated, stat && (stat.mode & 0o777));
     } catch (error) {
       if (!install) throw error;
-      failure = 'Unable to update client config or restore the stored key. Rerun install.';
-      await secureStore(previous === undefined ? 'clear' : 'store', account, store, previous);
-      failure = writeError;
+      try { await secureStore(previous === undefined ? 'clear' : 'store', account, store, previous); }
+      catch { return fail(`${failure} Could not restore the previous key. Rerun install.`); }
       throw error;
     }
     if (!install) {
-      failure = storeError;
+      failure = 'Cannot access the secure store. Rerun uninstall to remove the stored key.';
       await secureStore('clear', account, store);
       return 0;
     }
