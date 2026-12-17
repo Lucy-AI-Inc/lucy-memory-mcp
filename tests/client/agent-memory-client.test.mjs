@@ -101,7 +101,9 @@ test('recall DTO forwards only explicit boolean score options and rejects invali
   for (const include_scores of [true, false]) {
     assert.equal(toRecallRequestDto({ ...request, include_scores }).include_scores, include_scores);
   }
-  assert.equal(Object.hasOwn(toRecallRequestDto({ ...request, include_scores: undefined }), 'include_scores'), false);
+  for (const field of ['keys', 'kinds', 'limit', 'include_scores']) {
+    assert.throws(() => toRecallRequestDto({ ...request, [field]: undefined }), ValidationFailureError);
+  }
   for (const include_scores of ['true', 1, null]) {
     assert.throws(() => toRecallRequestDto({ ...request, include_scores }), ValidationFailureError);
   }
@@ -109,6 +111,21 @@ test('recall DTO forwards only explicit boolean score options and rejects invali
     assert.throws(() => toRecallRequestDto({ ...request, limit }), ValidationFailureError);
   }
   assert.throws(() => toRecallRequestDto({ ...request, include_score: true }), ValidationFailureError);
+});
+
+test('recall rejects inherited request fields', () => {
+  const fields = { query: 'Ada', scope: USER, keys: ['profile.name'], kinds: ['fact'], limit: 1, include_scores: true };
+  for (const field of Object.keys(fields)) {
+    const { [field]: value, ...request } = fields;
+    assert.throws(() => api.validateRecallRequest(Object.assign(Object.create({ [field]: value }), request)), ValidationFailureError);
+    assert.equal(Object.hasOwn(Object.prototype, field), false);
+    Object.defineProperty(Object.prototype, field, { value, configurable: true });
+    try {
+      assert.throws(() => api.validateRecallRequest(request), ValidationFailureError, field);
+    } finally {
+      delete Object.prototype[field];
+    }
+  }
 });
 
 test('v1 recall enforces both the default and the requested result limit', () => {
@@ -131,14 +148,16 @@ for (const [name, validate, body] of [
     const scored = { ...request, include_scores: true };
     const [item] = body.results;
     const ranked = { ...item, score: 0.8754 };
+    const inherited = Object.assign(Object.create({ score: 0 }), item);
     const response = { ...body, results: [ranked, { ...item, score: 0 }] };
     assert.equal(validate(response, scored), response);
     for (const options of [request, { ...request, include_scores: false }]) {
       assert.equal(validate(body, options), body);
       assert.throws(() => validate(response, options), MalformedResponseError);
+      assert.throws(() => validate({ ...body, results: [inherited] }, options), MalformedResponseError);
       assert.throws(() => validate({ ...body, results: [{ ...item, score: undefined }] }, options), MalformedResponseError);
     }
-    for (const invalid of [item, ...[-1, NaN, Infinity, '0', null].map((score) => ({ ...item, score }))]) {
+    for (const invalid of [item, inherited, ...[-1, NaN, Infinity, '0', null].map((score) => ({ ...item, score }))]) {
       assert.throws(() => validate({ ...body, results: [ranked, invalid] }, scored), MalformedResponseError);
     }
   });

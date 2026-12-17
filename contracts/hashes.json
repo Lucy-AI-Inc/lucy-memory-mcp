@@ -5,6 +5,7 @@
     "sha256": "c4e0df7383d34aaf3447c7452c94ee713170b3075968c34d77fb7872d46968d0"
   },
   "schemas": {
+    "schemas/canonical-recall/response.schema.json": "82e300600cddc810b2810e0e926278c49882114f67ff0ed984f80347c1626b8a",
     "schemas/v1/common.schema.json": "2b84bbb652bb5ea05e53b64eb81ce2f71eea6a038cf88b0c224c126493e55c02",
     "schemas/v1/contract-document.schema.json": "203da7d4e3b4aef30093a6901e2075e9b0e2f0a2a51438e46a8754996980f041",
     "schemas/v1/create-proposal-request.schema.json": "cc0c90de7243f9f1a7040831d0ddaa644d896747c567b79c340fb42a64fc3637",
