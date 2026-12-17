@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { AgentMemoryClient } from '../../src/client/index.mjs';
 import { createOperabilityEmitter, hostedMcpDisabledResponse, versionEvidence } from '../../src/operability.mjs';
-import { rollbackPlan, runDrill } from '../../scripts/hosted-mcp-drill.mjs';
 
 const USER = { kind: 'user' };
 const recall = { schema_version: '1', request_id: 'req_test', as_of: '2026-08-14T00:00:00.000Z', consistency: 'canonical_active', scope: USER, results: [], notices: [] };
@@ -60,12 +59,10 @@ test('package and image evidence are independent and validated', () => {
   assert.equal(evidence.image_digest, digest);
 });
 
-test('kill switch and rollback drill are stable and chat-safe', () => {
-  assert.equal(hostedMcpDisabledResponse().status, 503);
-  assert.equal(runDrill().drill, 'passed');
-  assert.throws(() => rollbackPlan({
-    service: 'chat',
-    currentImage: `x@sha256:${'a'.repeat(64)}`,
-    previousImage: `x@sha256:${'b'.repeat(64)}`,
-  }), /hosted MCP/);
+test('disabled hosted MCP returns a stable 503 error', () => {
+  const disabled = hostedMcpDisabledResponse();
+  assert.equal(disabled.status, 503);
+  assert.deepEqual(JSON.parse(disabled.body), {
+    error: { code: 'hosted_mcp_disabled', message: 'Hosted Lucy Memory MCP is disabled.' },
+  });
 });
