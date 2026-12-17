@@ -6,6 +6,7 @@ import formats from 'ajv-formats';
 export const validAccount = (id) => typeof id === 'string' && /^(?:claude|cursor|codex)-[a-f0-9]{24}$/.test(id);
 export const unmanaged = new Error('The lucy server is not managed by this installer. Rename it before retrying.');
 export const mismatch = new Error('Account belongs to another profile. Remove the lucy entry manually and delete its recorded credential.');
+const conflicts = ['LUCY_MEMORY_TOKEN', 'LUCY_MEMORY_TRANSPORT_MODULE'];
 
 function checkOwner(source, recorded, account) {
   if (source !== 'keychain' || !validAccount(recorded)) throw unmanaged;
@@ -31,8 +32,7 @@ function member(text, open, name) {
   let depth = 0, from = open + 1, found;
   for (const { 0: token, index } of text.matchAll(tokens)) {
     if (depth === 0 && (token === ',' || token === '}')) {
-      const part = text.slice(from, index);
-      const key = /^\s*("(?:\\.|[^"\\])*")\s*:\s*/.exec(part);
+      const part = text.slice(from, index), key = /^\s*("(?:\\.|[^"\\])*")\s*:\s*/.exec(part);
       if (key && JSON.parse(key[1]) === name) {
         if (found) throw new Error('Duplicate config key');
         const end = from + part.trimEnd().length;
@@ -54,10 +54,11 @@ export function editJson(text, entry, account) {
   if (servers && text[servers.start] !== '{') throw new Error('Expected servers object');
   const lucy = servers && member(text, servers.start, 'lucy');
   if (lucy) {
-    const env = root.mcpServers.lucy?.env;
+    const env = root.mcpServers.lucy?.env, remove = ({ removeFrom, removeTo }) => text.slice(0, removeFrom) + text.slice(removeTo);
     checkOwner(env?.LUCY_MEMORY_TOKEN_SOURCE, env?.LUCY_MEMORY_TOKEN_ACCOUNT, account);
-    if (!entry) return text.slice(0, lucy.removeFrom) + text.slice(lucy.removeTo);
+    if (!entry) return remove(lucy);
     const { env: vars, ...server } = entry, envAt = member(text, lucy.start, 'env').start;
+    for (const key of conflicts) if (Object.hasOwn(env, key)) text = remove(member(text, envAt, key));
     if (env.LUCY_MEMORY_ALLOW_INSECURE_LOOPBACK !== undefined) vars.LUCY_MEMORY_ALLOW_INSECURE_LOOPBACK ??= 'false';
     for (const [at, fields] of [[envAt, vars], [lucy.start, server]]) for (const [key, value] of Object.entries(fields)) {
       const field = member(text, at, key), raw = JSON.stringify(value);
@@ -67,16 +68,16 @@ export function editJson(text, entry, account) {
     return text;
   }
   if (!entry) return text;
-  const at = (servers?.start ?? open) + 1;
+  const at = (servers?.start ?? open) + 1, comma = Object.keys(servers ? root.mcpServers : root).length ? ',' : '';
   const add = servers ? `"lucy":${JSON.stringify(entry)}` : `"mcpServers":${JSON.stringify({ lucy: entry })}`;
-  const comma = Object.keys(servers ? root.mcpServers : root).length ? ',' : '';
   return text.slice(0, at) + add + comma + text.slice(at);
 }
 
 export function editToml(text, entry, account, platform) {
   // Consume complete statements so table-like lines in multiline values stay opaque.
-  let rest = text;
   const invalid = new Error('Invalid or unsupported TOML'), offset = () => text.length - rest.length;
+  const root = new Map(), registrations = new Set(), nl = text.includes('\r\n') ? '\r\n' : '\n', edits = [];
+  let rest = text, scope = root, table = [], owned = false, output = '';
   if (/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]|\r(?!\n)/.test(text)) throw invalid;
   function take(pattern) {
     const token = pattern.exec(rest)?.[0];
@@ -104,47 +105,39 @@ export function editToml(text, entry, account, platform) {
     } while (take(/^\./));
     return parts;
   }
-  function declare(scope, parts, kind) {
+  function declare(scope, kind, from = offset(), parts = key()) {
     for (const name of parts.slice(0, -1)) {
       if (!scope.has(name)) scope.set(name, { keys: new Map() });
       const parent = scope.get(name);
-      if (!parent.keys) throw invalid;
-      if (kind === 'key') {
-        if (parent.kind && parent.kind !== 'dotted') throw invalid;
-        parent.kind = 'dotted';
-      }
+      if (!parent.keys || (kind === 'key' && parent.kind && parent.kind !== 'dotted')) throw invalid;
+      if (kind === 'key') parent.kind = 'dotted';
       scope = parent.keys;
     }
     const name = parts.at(-1), previous = scope.get(name);
     // A header can fill an implicit parent; each array element starts a fresh scope.
     if (previous && !(kind === 'table' && !previous.kind) && !(kind === 'array' && previous.kind === 'array')) throw invalid;
     if (kind === 'key' && !take(/^=[ \t]*/)) throw invalid;
-    const node = kind === 'key' ? { kind, start: offset(), value: value(), end: offset() }
+    const node = kind === 'key' ? { kind, from, start: offset(), value: value(), end: offset() }
       : { kind, keys: kind === 'table' && previous ? previous.keys : new Map() };
     scope.set(name, node);
     return node.keys;
   }
   function value() {
-    take(/^[ \t]+/);
-    if (take(/^\[/)) {
-      const space = /^(?:[ \t\r\n]|#[^\r\n]*)+/;
+    const open = take(/^[\[{]/);
+    if (open) {
+      const array = open === '[', items = array ? [] : new Map(), close = array ? /^\]/ : /^\}/;
+      const space = array ? /^(?:[ \t\r\n]|#[^\r\n]*)+/ : /^[ \t]+/;
       take(space);
-      while (!take(/^\]/)) {
-        value();
+      while (!take(close)) {
+        if (array) items.push(value());
+        else declare(items, 'key');
         take(space);
-        if (take(/^\]/)) break;
+        if (take(close)) break;
         if (!take(/^,/)) throw invalid;
         take(space);
+        if (!array && rest.startsWith('}')) throw invalid;
       }
-    } else if (take(/^\{[ \t]*/)) {
-      if (take(/^\}/)) return;
-      const inline = new Map();
-      do {
-        declare(inline, key(), 'key');
-        take(/^[ \t]+/);
-      } while (take(/^,/));
-      if (!take(/^\}/)) throw invalid;
-      return inline;
+      return items;
     } else if (/^["']/.test(rest)) {
       const multi = /^(?:"""|''')/.test(rest);
       const str = rest[0] === '"' ? take(multi ? /^"""(?:[^"\\]|\\[\s\S]|"(?!""))*"{3,5}/ : /^"(?:\\[^\r\n]|[^"\\\r\n])*"/)
@@ -163,36 +156,33 @@ export function editToml(text, entry, account, platform) {
         return;
       }
       const radix = take(/^(?:0x[\da-fA-F](?:_?[\da-fA-F])*|0o[0-7](?:_?[0-7])*|0b[01](?:_?[01])*)/);
-      const number = radix || take(/^[+-]?(?:0|[1-9](?:_?\d)*)(?:\.\d(?:_?\d)*)?(?:[eE][+-]?\d(?:_?\d)*)?/);
-      const digits = number?.replaceAll('_', '');
+      const digits = (radix || take(/^[+-]?(?:0|[1-9](?:_?\d)*)(?:\.\d(?:_?\d)*)?(?:[eE][+-]?\d(?:_?\d)*)?/))?.replaceAll('_', '');
       if (!Number.isFinite(Number(digits))) throw invalid;
       if (!radix && /[.eE]/.test(digits)) return;
       const integer = BigInt(digits);
       if (integer !== BigInt.asIntN(64, integer)) throw invalid;
     }
   }
-  const root = new Map(), registrations = new Set(), nl = text.includes('\r\n') ? '\r\n' : '\n', edits = [];
-  let scope = root, table = [], owned = false, output = '';
   while (rest) {
-    const start = rest;
+    const from = offset();
     take(/^[ \t]+/);
     const comment = !rest || /^[#\r\n]/.test(rest), header = take(/^\[{1,2}/);
     if (header) {
       table = key();
       if (!take(header === '[[' ? /^\]\]/ : /^\]/)) throw invalid;
-      scope = declare(root, table, header === '[[' ? 'array' : 'table');
-      if (header === '[[' && table.length === 1 && table[0] === 'mcp_servers') throw invalid;
       owned = table[0] === 'mcp_servers' && table[1] === 'lucy';
+      if (header === '[[' && table[0] === 'mcp_servers' && (table.length === 1 || (entry && owned && table.length === 2))) throw invalid;
+      scope = declare(root, header === '[[' ? 'array' : 'table', from, table);
       if (owned) registrations.add(root.get('mcp_servers').keys.get('lucy').keys);
     } else if (!comment) {
       const parts = key(), [group, server] = [...table, ...parts];
       if (group === 'mcp_servers' && server === undefined) throw invalid;
       if (!owned && group === 'mcp_servers' && server === 'lucy') throw unmanaged;
-      declare(scope, parts, 'key');
+      declare(scope, 'key', from, parts);
     }
     if (take(/^[ \t]*(?:#[^\r\n]*)?(?:\r?\n|$)/) === undefined) throw invalid;
     if (header) scope.at = offset();
-    if (!entry && (!owned || comment)) output += start.slice(0, start.length - rest.length);
+    if (!entry && (!owned || comment)) output += text.slice(from, offset());
   }
   function refresh(keys, fields, header, at = keys?.at, prefix = '', separator = nl) {
     let missing = '';
@@ -212,13 +202,27 @@ export function editToml(text, entry, account, platform) {
     if (server) checkOwner(vars.get('LUCY_MEMORY_TOKEN_SOURCE')?.value, vars.get('LUCY_MEMORY_TOKEN_ACCOUNT')?.value, account);
     if (!entry) continue;
     const { env: values, ...fields } = entry;
-    if (platform === 'linux' && !server?.has('env_vars')) fields.env_vars = ['DBUS_SESSION_BUS_ADDRESS', 'XDG_RUNTIME_DIR'];
+    if (platform === 'linux') {
+      const names = server?.has('env_vars') ? server.get('env_vars').value : [];
+      if (!Array.isArray(names) || names.some((name) => typeof name !== 'string')) throw invalid;
+      fields.env_vars = [...new Set([...names, 'DBUS_SESSION_BUS_ADDRESS', 'XDG_RUNTIME_DIR'])];
+    }
+    for (const key of conflicts) if (vars?.has(key)) {
+      const node = vars.get(key);
+      if (node.kind !== 'key') throw invalid;
+      edits.push([node.from, node.end]);
+    }
     if (vars?.has('LUCY_MEMORY_ALLOW_INSECURE_LOOPBACK')) values.LUCY_MEMORY_ALLOW_INSECURE_LOOPBACK ??= 'false';
     refresh(server, fields, '');
     if (env?.value) refresh(vars, values, '.env', env.start + 1, '', ', ');
     else if (env?.kind === 'dotted') refresh(vars, values, '.env', server.at, 'env.');
     else refresh(vars, values, '.env');
   }
-  for (const [start, end, raw] of edits.sort((a, b) => b[0] - a[0])) text = text.slice(0, start) + raw + text.slice(end);
+  for (const [start, end, raw] of edits.sort((a, b) => b[0] - a[0])) {
+    const before = text.slice(0, start), after = text.slice(end);
+    if (raw !== undefined) text = before + raw + after;
+    else if (/^[ \t]*}/.test(after)) text = before.replace(/,[ \t]*$/, '') + after;
+    else text = before + after.replace(/^[ \t]*(?:,[ \t]*|\r?\n|$)/, '');
+  }
   return entry ? text : output;
 }

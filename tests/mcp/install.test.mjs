@@ -10,8 +10,7 @@ import { loadStdioConfig } from '../../src/mcp/config.mjs';
 import { runInstaller } from '../../src/mcp/install.mjs';
 import { invalidRoot, secureStore } from '../../src/mcp/secure-store.mjs';
 
-const key = 'test-token', ciphertext = '01000000abcdefff', account = `claude-${'a'.repeat(24)}`;
-const read = (path) => readFileSync(path, 'utf8');
+const key = 'test-token', ciphertext = '01000000abcdefff', account = `claude-${'a'.repeat(24)}`, read = (path) => readFileSync(path, 'utf8');
 const markers = { LUCY_MEMORY_TOKEN_SOURCE: 'keychain', LUCY_MEMORY_TOKEN_ACCOUNT: account }, managed = JSON.stringify({ env: markers });
 
 function fixture(t, platform = 'linux') {
@@ -44,23 +43,20 @@ for (const [platform, client] of [['linux', 'cursor'], ['darwin', 'claude'], ['w
   test(`${platform}: install, load and uninstall ${client} without disclosing the key`, async (t) => {
     const { home, calls, requests, options, cli } = fixture(t, platform), clear = platform === 'linux' ? 'clear' : 'delete-generic-password';
     const path = join(home, { claude: '.claude.json', cursor: '.cursor/mcp.json', codex: '.codex/config.toml' }[client]);
-    const install = ['install', '--client', client], uninstall = ['uninstall', '--client', client];
+    const install = ['install', '--client', client], uninstall = ['uninstall', '--client', client], windows = platform === 'win32';
     if (client === 'cursor') Object.assign(options.environment, { CODEX_HOME: 'relative', CLAUDE_CONFIG_DIR: 'relative' });
-    await cli(uninstall);
-    assert.equal(existsSync(path), false);
-    if (platform !== 'win32') assert.equal(calls[0].args[0], clear);
+    assert.deepEqual([await cli(uninstall), existsSync(path)], ['', false]);
+    if (!windows) assert.equal(calls[0].args[0], clear);
     assert.equal(await cli(install), 'Recall: passed.\n');
-    const first = read(path), windows = platform === 'win32';
-    assert.ok(!first.includes(key));
-    if (client === 'codex') assert.doesNotMatch(first, /env_vars/);
+    const first = read(path);
+    assert.ok(!first.includes(key) && (client !== 'codex' || !first.includes('env_vars')));
     if (process.platform !== 'win32') assert.equal(statSync(path).mode & 0o777, 0o600);
     const env = client === 'codex' ? Object.fromEntries([...first.matchAll(/^(LUCY_\w+) = "([^"]+)"/gm)].map(([, k, v]) => [k, v]))
       : JSON.parse(first).mcpServers.lucy.env;
     const { LUCY_MEMORY_BASE_URL: url, LUCY_MEMORY_PERMISSIONS: permissions, LUCY_MEMORY_TOKEN_ACCOUNT: account } = env;
     assert.deepEqual([url, permissions, env.LUCY_MEMORY_TOKEN], ['https://www.trylucy.ai', 'memory:read,memory:propose', undefined]);
     assert.match(account, new RegExp(`^${client}-[a-f0-9]{24}$`));
-    await cli(install);
-    assert.deepEqual([read(path), requests.length], [first, 2]);
+    assert.deepEqual([await cli(install), read(path), requests.length], ['Recall: passed.\n', first, 2]);
     for (const { url, request } of requests) {
       assert.match(url, /^https:\/\/www\.trylucy\.ai\/.*\/recall$/);
       assert.equal(request.headers.authorization, `Bearer ${key}`);
@@ -80,8 +76,7 @@ for (const [platform, client] of [['linux', 'cursor'], ['darwin', 'claude'], ['w
     if (windows) assert.deepEqual([after, existsSync(file)], ['', false]);
     else assert.deepEqual([JSON.parse(after).mcpServers, cleared], [{}, clear]);
     if (windows) writeFileSync(file, ciphertext);
-    await cli(uninstall);
-    assert.deepEqual([read(path), windows ? existsSync(file) : calls[count].args.at(-1)], [after, windows ? false : account]);
+    assert.deepEqual([await cli(uninstall), read(path), windows ? existsSync(file) : calls[count].args.at(-1)], ['', after, windows ? false : account]);
     const argv = JSON.stringify(calls.map(({ file, args }) => [file, args]));
     assert.ok(!argv.includes(key) && !argv.includes(Buffer.from(key).toString('hex')));
   });
@@ -118,18 +113,17 @@ for (const custom of [false, true]) test(`Claude prefers legacy JSON and preserv
   writeFileSync(path, '{}', { mode: 0o640 });
   const mode = statSync(path).mode;
   await cli(['install', '--client', 'claude']);
-  const entry = JSON.parse(read(path)).mcpServers.lucy;
+  const entry = JSON.parse(read(path)).mcpServers.lucy, env = { ...entry.env, EXTRA: 'keep' };
   const before = (custom ? '\uFEFF' : '') + ' {\r\n  "a":9007199254740993, "mcpServers": {"other":[{"lucy":"},\\""}], ';
-  const after = ', "b":true}, "lucy":null }\r\n';
-  const edited = { ...entry, command: 'old', args: [], enabled: false, env: { ...entry.env, EXTRA: 'keep' } };
+  const after = ', "b":true}, "lucy":null }\r\n', edited = { ...entry, command: 'old', args: [], enabled: false,
+    env: { ...env, LUCY_MEMORY_TOKEN: 'old', LUCY_MEMORY_TRANSPORT_MODULE: 'old' } };
   writeFileSync(path, `${before}"lucy" : ${JSON.stringify(edited)}${after}`);
   await cli(['install', '--client', 'claude', '--base-url', 'https://example.org']);
   const installed = read(path);
   assert.ok(installed.startsWith(`${before}"lucy" : {`) && installed.endsWith(after));
   assert.deepEqual(JSON.parse(installed.replace(/^\uFEFF/, '')).mcpServers.lucy,
-    { ...entry, enabled: false, env: { ...edited.env, LUCY_MEMORY_BASE_URL: 'https://example.org' } });
-  await cli(['uninstall', '--client', 'claude']);
-  assert.deepEqual([read(path), statSync(path).mode, read(fallback)], [before.trimEnd() + after.slice(1), mode, '{}']);
+    { ...entry, enabled: false, env: { ...env, LUCY_MEMORY_BASE_URL: 'https://example.org' } });
+  assert.deepEqual([await cli(['uninstall', '--client', 'claude']), read(path), statSync(path).mode, read(fallback)], ['', before.trimEnd() + after.slice(1), mode, '{}']);
 });
 
 test('Codex honors CODEX_HOME, preserves unrelated TOML and passes only session variable names', async (t) => {
@@ -137,6 +131,7 @@ test('Codex honors CODEX_HOME, preserves unrelated TOML and passes only session 
   Object.assign(options.environment, { CODEX_HOME: join(home, 'custom'), DBUS_SESSION_BUS_ADDRESS: 'private-address', XDG_RUNTIME_DIR: 'private-dir' });
   await cli(args);
   const account = calls.at(-1).args.at(-1), path = join(options.environment.CODEX_HOME, 'config.toml');
+  assert.match(read(path), /^env_vars = \["DBUS_SESSION_BUS_ADDRESS","XDG_RUNTIME_DIR"\]$/m);
   const start = '\uFEFFmodel = "\\U0010FFFF"\r\nnote = """\\uD7FF\\\r\n  \\\\q\r\n[mcp_servers.lucy]\r\n"""\r\n'
     + 'dates = [1979-05-27T07:32:00Z, 1979-05-27 07:32:00.123-07:00, 2024-02-29t07:32:00, 2024-02-29, 07:32:00.1, 23:59:60]\r\n'
     + 'numbers = [0x7fff_ffff_ffff_ffff, 0o7_55, 0b10_01, -9_223_372_036_854_775_808, 1_2.3_4e+1_0]\r\n'
@@ -145,20 +140,22 @@ test('Codex honors CODEX_HOME, preserves unrelated TOML and passes only session 
   const extras = 'enabled = false\r\ntimeout = 42\r\n[mcp_servers.lucy.http_headers]\r\nfoo = "keep"\r\n'
     + `[[ 'mcp_servers' . lucy . tools ]]\r\nname = 'keep'\r\n`;
   const env = `[mcp_servers.lucy.env]\r\nLUCY_MEMORY_TOKEN_SOURCE = 'keychain'\r\nLUCY_MEMORY_TOKEN_ACCOUNT = "${account}"\r\n`;
-  writeFileSync(path, start + '[mcp_servers."lucy"] # old\r\nargs = [\r\n["old"]\r\n]\r\n' + extras + other + env + 'LUCY_MEMORY_BASE_URL = "old"\r\nEXTRA = "keep"\r\n');
+  writeFileSync(path, start + '[mcp_servers."lucy"] # old\r\nenv_vars = ["LANG"]\r\nargs = [\r\n["old"]\r\n]\r\n' + extras + other + env
+    + 'LUCY_MEMORY_TOKEN = "old"\r\nLUCY_MEMORY_TRANSPORT_MODULE = "old"\r\nLUCY_MEMORY_BASE_URL = "old"\r\nEXTRA = "keep"\r\n');
   await cli(args);
   const first = read(path);
   assert.ok(first.startsWith(start) && first.includes(extras + other) && first.includes('EXTRA = "keep"') && first.includes('https://example.org/a\\u007Fb'));
-  assert.doesNotMatch(first, /"old"|private-address|private-dir/);
-  assert.match(first, /^env_vars = \["DBUS_SESSION_BUS_ADDRESS","XDG_RUNTIME_DIR"\]\r\n/m);
-  await cli(args);
-  assert.equal(read(path), first);
-  await cli(['uninstall', '--client', 'codex']);
-  assert.equal(read(path), start + other);
-  for (const sibling of [start, '[mcp_servers]\r\nother = { args = ["keep"] }\r\n']) {
-    writeFileSync(path, sibling + other + '[[mcp_servers.lucy]]\r\n[[mcp_servers.lucy.tools]]\r\nname = "remove"\r\n' + env);
-    await cli(['uninstall', '--client', 'codex']);
-    assert.equal(read(path), sibling + other);
+  assert.doesNotMatch(first, /"old"|private-address|private-dir|LUCY_MEMORY_(TOKEN|TRANSPORT_MODULE)\s*=/);
+  assert.match(first, /^env_vars = \["LANG","DBUS_SESSION_BUS_ADDRESS","XDG_RUNTIME_DIR"\]\r\n/m);
+  assert.deepEqual([await cli(args), read(path)], ['Recall: passed.\n', first]);
+  assert.deepEqual([await cli(['uninstall', '--client', 'codex']), read(path)], ['', start + other]);
+  const siblings = [start, '[mcp_servers]\r\nother = { args = ["keep"] }\r\n'];
+  for (const sibling of siblings) for (const invalid of ['[[mcp_servers.lucy]]', '[mcp_servers.lucy]\r\nenv_vars = "LANG"']) {
+    const text = sibling + other + invalid + '\r\n[[mcp_servers.lucy.tools]]\r\nname = "remove"\r\n' + env, count = calls.length;
+    writeFileSync(path, text);
+    assert.match(await cli(args, 1), /TOML/);
+    assert.deepEqual([read(path), calls.length], [text, count]);
+    assert.deepEqual([await cli(['uninstall', '--client', 'codex']), read(path)], ['', sibling + other]);
   }
 });
 
@@ -300,9 +297,8 @@ test('invalid roots, arguments, piped keys and TTY store failures leave no regis
 });
 
 test('stdio lookup requires explicit opt-in and never overrides an environment token', async (t) => {
-  const { calls, options } = fixture(t), env = { LUCY_MEMORY_PERMISSIONS: 'memory:read', LUCY_MEMORY_BASE_URL: 'https://example.org' };
+  const { calls, options } = fixture(t), env = { LUCY_MEMORY_PERMISSIONS: 'memory:read', LUCY_MEMORY_BASE_URL: 'https://example.org' }, source = { ...env, ...markers };
   await assert.rejects(loadStdioConfig(env, options), { code: 'CONFIGURATION_ERROR' });
-  const source = { ...env, ...markers };
   assert.equal((await loadStdioConfig({ ...source, LUCY_MEMORY_TOKEN: 'override' }, options)).token, 'override');
   for (const name of ['APPDATA', 'SystemRoot'])
     await assert.rejects(loadStdioConfig({ ...source, [name]: 'relative' }, { ...options, platform: 'win32' }), /absolute/);
