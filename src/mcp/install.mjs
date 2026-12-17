@@ -46,9 +46,17 @@ async function readToken(stdin, stderr) {
 
 export async function runInstaller([action, ...args], {
   home = homedir(), environment = process.env, platform = process.platform, run, fetchImpl,
-  stdin = process.stdin, stderr = process.stderr, writeConfig = writeAtomic,
+  stdin = process.stdin, stderr = process.stderr, signals = process, writeConfig = writeAtomic,
 } = {}) {
-  let failure = usage, lock, memory;
+  let failure = usage, lock, memory, previous;
+  function release() {
+    if (!lock) return;
+    try { unlinkSync(lock); lock = undefined; } catch {
+      stderr.write(`Unable to remove install lock. Delete ${lock} before retrying.\n`);
+      return 1;
+    }
+  }
+  const interrupt = () => { release(); signals.exit(1); };
   try {
     const install = action === 'install';
     const string = { type: 'string', multiple: true };
@@ -61,6 +69,13 @@ export async function runInstaller([action, ...args], {
     const transport = createLucyHttpTransport({
       baseUrl, fetchImpl, allowInsecureLoopback: environment.LUCY_MEMORY_ALLOW_INSECURE_LOOPBACK === 'true',
     });
+    failure = 'Enter a non-empty API key on one line.';
+    const token = install && await readToken(stdin, stderr);
+    if (install && !token) throw new Error(failure);
+    if (urls.length && baseUrl.includes(token)) {
+      failure = 'Do not include the API key in the base URL.';
+      throw new Error(failure);
+    }
     failure = 'Cannot read client config. Check file format and permissions.';
     const { CLAUDE_CONFIG_DIR, CODEX_HOME } = environment;
     const legacy = resolve(CLAUDE_CONFIG_DIR || resolve(home, '.claude'), '.config.json');
@@ -72,6 +87,7 @@ export async function runInstaller([action, ...args], {
     mkdirSync(dirname(config), { recursive: true, mode: 0o700 });
     const path = resolve(realpathSync(dirname(config)), basename(config));
     const lockPath = `${path}.lucy.lock`;
+    signals.once('SIGINT', interrupt).once('SIGTERM', interrupt);
     try {
       const fd = openSync(lockPath, 'wx', 0o600);
       lock = lockPath;
@@ -94,11 +110,11 @@ export async function runInstaller([action, ...args], {
       failure = 'Client config is read-only.';
       throw new Error(failure);
     }
-    const text = stat ? new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(readFileSync(path))
+    const raw = stat ? new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(readFileSync(path))
       : toml ? '' : '{}\n';
+    const bom = raw.startsWith('\uFEFF') ? '\uFEFF' : '', text = raw.slice(bom.length);
     if (toml) failure = 'Invalid or unsupported TOML. Check syntax and use [mcp_servers.lucy] for Lucy.';
     const updated = toml ? editToml(text, entry, account, platform) : editJson(text, entry, account);
-
     const store = { platform, home, environment, run };
     const storeError = new McpLifecycleError('SECURE_STORE_ERROR').message;
     const writeError = 'Unable to update client config. Check for changes or permission errors and retry.';
@@ -106,15 +122,7 @@ export async function runInstaller([action, ...args], {
       failure = writeError;
       if (lstatSync(path, { throwIfNoEntry: false })?.ctimeMs !== stat?.ctimeMs) throw new Error(failure);
     }
-    let token, previous;
     if (install) {
-      failure = 'Enter a non-empty API key on one line.';
-      token = await readToken(stdin, stderr);
-      if (!token) throw new Error(failure);
-      if (urls.length && baseUrl.includes(token)) {
-        failure = 'Do not include the API key in the base URL.';
-        throw new Error(failure);
-      }
       failure = storeError;
       previous = await secureStore('lookup', account, store);
       verifyConfig();
@@ -123,7 +131,7 @@ export async function runInstaller([action, ...args], {
     }
     try {
       verifyConfig();
-      if (text !== updated) writeConfig(path, updated, stat && (stat.mode & 0o777));
+      if (text !== updated) writeConfig(path, bom + updated, stat && (stat.mode & 0o777));
     } catch (error) {
       if (!install) throw error;
       failure = 'Unable to update client config or restore the stored key. Rerun install.';
@@ -142,12 +150,9 @@ export async function runInstaller([action, ...args], {
     stderr.write(`${error === unmanaged || error === mismatch ? error.message : failure}\n`);
     return 1;
   } finally {
-    if (lock) {
-      try { unlinkSync(lock); } catch {
-        stderr.write(`Unable to remove install lock. Delete ${lock} before retrying.\n`);
-        return 1;
-      }
-    }
+    const failed = release();
+    signals.off('SIGINT', interrupt).off('SIGTERM', interrupt);
+    if (failed) return 1;
   }
   try {
     await memory.recall(JSON.stringify({ query: 'connection check', scope: { kind: 'user' }, limit: 1 }));

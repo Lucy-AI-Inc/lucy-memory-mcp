@@ -32,7 +32,7 @@ export async function secureStore(action, account, {
     const attributes = ['service', service, 'account', account];
     const command = action === 'store' ? ['store', '--label=Lucy Memory MCP'] : [action];
     const result = await run('secret-tool', [...command, ...attributes], token);
-    if (action !== 'clear') return result;
+    if (action === 'store' || (action === 'lookup' && result !== undefined)) return result;
     // Unlike lookup, search includes locked matches without requesting an unlock.
     if (await run('secret-tool', ['search', '--all', ...attributes]) !== '') throw new McpLifecycleError('SECURE_STORE_ERROR');
     return;
