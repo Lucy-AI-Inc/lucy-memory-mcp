@@ -113,6 +113,7 @@ export function editToml(text, entry, account, platform) {
   // Consume complete statements: a multiline value can contain convincing table headers.
   const invalid = new Error('Invalid or unsupported TOML'), offset = () => text.length - rest.length;
   const root = new Map(), nl = text.match(/\r?\n/)?.[0] ?? '\n', edits = [];
+  const validEnvName = /^[A-Za-z_][A-Za-z0-9_]*$/;
   const finalNewline = !text || text.endsWith('\n');
   let rest = text, scope = root, table = [], owned = false, output = '';
   if (/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]|\r(?!\n)/.test(text)) throw invalid;
@@ -232,7 +233,8 @@ export function editToml(text, entry, account, platform) {
       if (!owned && group === 'mcp_servers' && server === 'lucy') throw unmanaged;
       if (owned && parts.length !== 1) throw unmanaged;
       node = declare(scope, 'key', parts);
-      if (owned && (table.length === 2 ? !validStdio(parts[0], node.value) : typeof node.value !== 'string')) throw unmanaged;
+      if (owned && (table.length === 2 ? !validStdio(parts[0], node.value)
+        : !validEnvName.test(parts[0]) || typeof node.value !== 'string' || node.value.includes('\0'))) throw unmanaged;
     }
     if (take(/^[ \t]*(?:#[^\r\n]*)?(?:\r?\n|$)/) === undefined) throw invalid;
     if (node && owned) {
@@ -253,7 +255,7 @@ export function editToml(text, entry, account, platform) {
   const forwarded = server?.keys.get('env_vars'), seen = new Set();
   if (forwarded) {
     for (const { start, end, value: name, comma } of forwarded.value) {
-      if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name) || conflicts.includes(envName(name, platform))) throw unmanaged;
+      if (!validEnvName.test(name) || conflicts.includes(envName(name, platform))) throw unmanaged;
       if (entry && platform === 'linux' && seen.has(name)) {
         edits.push([start, end, '']);
         if (comma) edits.push([comma, comma + 1, '']);

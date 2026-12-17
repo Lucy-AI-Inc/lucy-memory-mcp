@@ -314,6 +314,7 @@ test('Codex edits only managed fields and preserves TOML statements, comments, B
   await cli(codex);
   assert.deepEqual([await cli(removeCodex), read(path)], ['', unterminated]);
 });
+const invalidCodexEnv = ['"LUCY_MEMORY_TOKEN=other" = "foo"', '"" = "foo"', '"BAD\\u0000" = "foo"', 'BAD = "\\u0000"'];
 test('Codex refuses invalid, ambiguous and unmanaged TOML before touching credentials', async (t) => {
   const { home, options, cli, calls, requests } = fixture(t), path = join(home, 'config.toml');
   options.environment.CODEX_HOME = home;
@@ -337,6 +338,7 @@ test('Codex refuses invalid, ambiguous and unmanaged TOML before touching creden
   for (const text of ['[mcp_servers.lucy]\ncommand = "node"', 'mcp_servers.lucy = {}', `[mcp_servers]\n"lu\\u0063y".command = "node"\n${valid}`,
     `mcp_servers.lucy.env.x = 1\n${valid}`, '[mcp_servers.lucy]\nenv = {}', '[mcp_servers.lucy]\nenv.x = 1',
     `${valid}[mcp_servers.lucy.extra]`, valid.replace(id, 'bad'), valid.replace('keychain', 'other')]) await refuse(text, /not managed/);
+  for (const field of invalidCodexEnv) await refuse(`${valid}${field}\n`, /not managed/);
   for (const value of ['123', '[123]', '[{ name = "LANG" }]', '[{ name = "LANG", source = "bad" }]', '[""]',
     '["LANG", "1BAD"]', '["BAD-NAME"]', '["LUCY_MEMORY_TOKEN"]', '["LUCY_MEMORY_TRANSPORT_MODULE"]'])
     await refuse(valid.replace(/^env_vars = .*$/m, `env_vars = ${value}`), /not managed/);
@@ -352,6 +354,7 @@ test('Codex on Windows refuses incompatible fields and conflicting aliases befor
   assert.doesNotMatch(valid, /env_vars/);
   calls.length = 0;
   for (const text of [valid + 'EXTRA = true\n', valid + 'LUCY_MEMORY_TOKEN = ["old"]\n', valid + 'EXTRA.x = "nested"\n',
+    ...invalidCodexEnv.map((field) => `${valid}${field}\n`),
     valid + '[mcp_servers.lucy.http_headers]\n', valid + '[mcp_servers.lucy.env.EXTRA]\n',
     valid.replace(/^command = .*$/m, 'command = false'), valid.replace(/^args = .*$/m, 'args = "bin"'),
     valid.replace(/^args = .*$/m, 'args = ["bin", 1]'),
