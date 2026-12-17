@@ -67,7 +67,7 @@ test('constructed samples match scanner signatures while ordinary text does not'
   assert.ok(findSecretHits(samplePem()).length > 0);
   assert.ok(findSecretHits(samplePaymentLiveKey()).length > 0);
   assert.ok(findSecretHits(sampleServiceRoleKey()).length > 0);
-  assert.ok(findSecretHits(['service', 'role'].join('-')).length > 0);
+  assert.ok(findSecretHits(sampleServiceRoleKey().replaceAll('_', '-')).length > 0);
   assert.ok(findSecretHits(`sk-${'proj-'}${'A'.repeat(24)}`).length > 0);
   assert.ok(findSecretHits(`github_${'pat_'}${'A'.repeat(30)}`).length > 0);
   assert.ok(findSecretHits(`xox${'b-'}${'A'.repeat(24)}`).length > 0);
@@ -75,6 +75,8 @@ test('constructed samples match scanner signatures while ordinary text does not'
   assert.ok(findSecretHits(sampleAiKeyB()).length > 0);
   assert.ok(findSecretHits(sampleRouterKey()).length > 0);
   assert.ok(findSecretHits(sampleChatAppToken()).length > 0);
+  assert.equal(findSecretHits('service-role credentials').length, 0);
+  assert.equal(findSecretHits('Remember the service_role naming convention.').length, 0);
   assert.equal(findSecretHits('Always cite Lucy IDs').length, 0);
   assert.equal(findSecretHits('test-token').length, 0);
 });

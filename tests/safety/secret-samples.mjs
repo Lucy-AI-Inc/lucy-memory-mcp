@@ -23,7 +23,7 @@ export function samplePaymentLiveKey() {
 }
 
 export function sampleServiceRoleKey() {
-  return ['supa', 'base', '_service', '_role'].join('');
+  return ['example', '_service', '_role'].join('');
 }
 
 export function sampleAiKeyA() {

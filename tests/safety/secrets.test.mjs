@@ -36,8 +36,10 @@ test('secret detector catches constructed credentials and ignores ordinary text'
   assert.equal(detectSecret(sampleCloudApiKey()), true);
   assert.equal(detectSecret(sampleCloudAccessKey()), true);
   assert.equal(detectSecret(sampleServiceRoleKey()), true);
-  assert.equal(detectSecret(['service', 'role'].join('-')), true);
+  assert.equal(detectSecret(sampleServiceRoleKey().replaceAll('_', '-')), true);
   assert.equal(detectSecret(samplePem()), true);
+  assert.equal(detectSecret('service-role credentials'), false);
+  assert.equal(detectSecret('Remember the service_role naming convention.'), false);
   assert.equal(detectSecret('Always cite Lucy IDs'), false);
   assert.equal(detectSecret('what is 2+2'), false);
   assert.equal(detectSecret('Prefer gold accents'), false);
