@@ -1,14 +1,18 @@
 import { randomUUID } from 'node:crypto';
 import { chmodSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
+import formats from 'ajv-formats';
 import { normalizeBaseUrl } from '../client/http-transport.mjs';
 
-export const validAccount = (id) => typeof id === 'string' && /^(?:claude|cursor)-[a-f0-9]{24}$/.test(id);
+export const validAccount = (id) => typeof id === 'string' && /^(?:claude|cursor|codex)-[a-f0-9]{24}$/.test(id);
 export const unmanaged = new Error('The lucy server is not managed by this installer. Rename it before retrying.');
 export const mismatch = new Error('Account belongs to another profile. Remove the lucy entry manually and delete its recorded credential.');
 export const baseUrlMismatch = new Error('To change the base URL, run uninstall for this client first.');
 export const invalidPermissions = new Error('Check LUCY_MEMORY_PERMISSIONS in the client config before reinstalling.');
 const conflicts = ['LUCY_MEMORY_TOKEN', 'LUCY_MEMORY_TRANSPORT_MODULE'];
+const managedEnv = [...conflicts, 'LUCY_MEMORY_TOKEN_SOURCE', 'LUCY_MEMORY_TOKEN_ACCOUNT',
+  'LUCY_MEMORY_BASE_URL', 'LUCY_MEMORY_PERMISSIONS', 'LUCY_MEMORY_ALLOW_INSECURE_LOOPBACK'];
+const envName = (key, platform) => platform === 'win32' ? key.toUpperCase() : key;
 const PUBLIC_PERMISSIONS = new Set(['memory:read', 'memory:propose']);
 
 export function parsePermissions(value) {
@@ -50,6 +54,35 @@ function member(text, open, name) {
   return found;
 }
 
+function checkEnv(env, entry, account, platform, checkDuplicate) {
+  const keys = Object.keys(env).map((key) => [key, envName(key, platform)]);
+  for (const [key, name] of keys) {
+    if (!Object.hasOwn(env, name)) env[name] = env[key];
+    if (name === 'LUCY_MEMORY_TOKEN_SOURCE' || name === 'LUCY_MEMORY_TOKEN_ACCOUNT') {
+      checkDuplicate?.(key);
+      if (env[name] !== env[key]) throw unmanaged;
+    }
+  }
+  if (env.LUCY_MEMORY_TOKEN_SOURCE !== 'keychain' || !validAccount(env.LUCY_MEMORY_TOKEN_ACCOUNT)) throw unmanaged;
+  if (env.LUCY_MEMORY_TOKEN_ACCOUNT !== account) throw mismatch;
+  if (!entry) return;
+  const vars = entry.env, requested = normalizeBaseUrl(vars.LUCY_MEMORY_BASE_URL, true), remove = [];
+  if (env.LUCY_MEMORY_BASE_URL === undefined) throw baseUrlMismatch;
+  if (!parsePermissions(env.LUCY_MEMORY_PERMISSIONS)) throw invalidPermissions;
+  vars.LUCY_MEMORY_PERMISSIONS = env.LUCY_MEMORY_PERMISSIONS;
+  if (env.LUCY_MEMORY_ALLOW_INSECURE_LOOPBACK !== undefined) vars.LUCY_MEMORY_ALLOW_INSECURE_LOOPBACK ??= 'false';
+  for (const [key, name] of keys) {
+    if (name === 'LUCY_MEMORY_PERMISSIONS' && env[key] !== vars[name]) throw invalidPermissions;
+    if (name === 'LUCY_MEMORY_BASE_URL') {
+      let previous;
+      try { previous = normalizeBaseUrl(env[key], true); } catch { throw baseUrlMismatch; }
+      if (previous !== requested) throw baseUrlMismatch;
+    }
+    if (conflicts.includes(name) || (key !== name && managedEnv.includes(name))) remove.push(key);
+  }
+  return remove;
+}
+
 export function editJson(text, entry, account, platform) {
   const root = JSON.parse(text), open = text.search(/\S/);
   if (text[open] !== '{') throw new Error('Expected JSON object');
@@ -60,31 +93,10 @@ export function editJson(text, entry, account, platform) {
     const env = root.mcpServers.lucy?.env, remove = ({ removeFrom, removeTo }) => text.slice(0, removeFrom) + text.slice(removeTo);
     if (!env) throw unmanaged;
     const envAt = member(text, lucy.start, 'env').start;
-    const keys = Object.keys(env).map((key) => [key, platform === 'win32' ? key.toUpperCase() : key]);
-    for (const [key, name] of keys) {
-      if (!Object.hasOwn(env, name)) env[name] = env[key];
-      if (name === 'LUCY_MEMORY_TOKEN_SOURCE' || name === 'LUCY_MEMORY_TOKEN_ACCOUNT') {
-        member(text, envAt, key);
-        if (env[name] !== env[key]) throw unmanaged;
-      }
-    }
-    if (env.LUCY_MEMORY_TOKEN_SOURCE !== 'keychain' || !validAccount(env.LUCY_MEMORY_TOKEN_ACCOUNT)) throw unmanaged;
-    if (env.LUCY_MEMORY_TOKEN_ACCOUNT !== account) throw mismatch;
+    const drop = checkEnv(env, entry, account, platform, (key) => member(text, envAt, key));
     if (!entry) return remove(lucy);
-    const { env: vars, ...server } = entry, requested = normalizeBaseUrl(vars.LUCY_MEMORY_BASE_URL, true);
-    if (env.LUCY_MEMORY_BASE_URL === undefined) throw baseUrlMismatch;
-    if (!parsePermissions(env.LUCY_MEMORY_PERMISSIONS)) throw invalidPermissions;
-    vars.LUCY_MEMORY_PERMISSIONS = env.LUCY_MEMORY_PERMISSIONS;
-    if (env.LUCY_MEMORY_ALLOW_INSECURE_LOOPBACK !== undefined) vars.LUCY_MEMORY_ALLOW_INSECURE_LOOPBACK ??= 'false';
-    for (const [key, name] of keys) {
-      if (name === 'LUCY_MEMORY_PERMISSIONS' && env[key] !== vars[name]) throw invalidPermissions;
-      if (name === 'LUCY_MEMORY_BASE_URL') {
-        let previous;
-        try { previous = normalizeBaseUrl(env[key], true); } catch { throw baseUrlMismatch; }
-        if (previous !== requested) throw baseUrlMismatch;
-      }
-      if (conflicts.includes(name) || (key !== name && Object.hasOwn(vars, name))) text = remove(member(text, envAt, key));
-    }
+    const { env: vars, ...server } = entry;
+    for (const key of drop) text = remove(member(text, envAt, key));
     for (const [at, fields] of [[envAt, vars], [lucy.start, server]]) for (const [key, value] of Object.entries(fields)) {
       const field = member(text, at, key), raw = JSON.stringify(value);
       const comma = /^\s*}/.test(text.slice(at + 1)) ? '' : ',';
@@ -97,4 +109,215 @@ export function editJson(text, entry, account, platform) {
   const at = (servers?.start ?? open) + 1, comma = Object.keys(servers ? root.mcpServers : root).length ? ',' : '';
   const add = servers ? `"lucy":${JSON.stringify(entry)}` : `"mcpServers":${JSON.stringify({ lucy: entry })}`;
   return text.slice(0, at) + add + comma + text.slice(at);
+}
+
+export function editToml(text, entry, account, platform) {
+  // Consume complete statements: a multiline value can contain convincing table headers.
+  const invalid = new Error('Invalid or unsupported TOML'), offset = () => text.length - rest.length;
+  const root = new Map(), nl = text.match(/\r?\n/)?.[0] ?? '\n', edits = [];
+  const validEnvName = /^[A-Za-z_][A-Za-z0-9_]*$/;
+  const finalNewline = !text || text.endsWith('\n');
+  const space = /^(?:[ \t\r\n]|#[^\r\n]*)+/, maxDepth = 80; // Codex limits both dotted keys and nested values.
+  let rest = text, scope = root, table = [], owned = false, output = '', depth = 0;
+  if (/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]|\r(?!\n)/.test(text)) throw invalid;
+  function validStdio(name, value) {
+    if (name === 'command' || name === 'cwd') return typeof value === 'string' && !value.includes('\0');
+    if (name === 'enabled' || name === 'required') return typeof value === 'boolean';
+    if (name === 'startup_timeout_ms') return typeof value === 'bigint' && value >= 0n;
+    if (name === 'startup_timeout_sec' || name === 'tool_timeout_sec')
+      return (typeof value === 'bigint' || typeof value === 'number') && value >= 0 && value < 2 ** 64;
+    return ['args', 'env_vars', 'enabled_tools', 'disabled_tools'].includes(name)
+      && Array.isArray(value) && value.every((item) => typeof item.value === 'string');
+  }
+  function take(pattern) {
+    const token = pattern.exec(rest)?.[0];
+    if (token) rest = rest.slice(token.length);
+    return token;
+  }
+  function basic(token) {
+    return token.replace(/\\(?:["\\befnrt]|x[\da-fA-F]{2}|u[\da-fA-F]{4}|U[\da-fA-F]{8}|[ \t]*\r?\n[ \t\r\n]*)?/g, (escape) => {
+      if (escape === '\\') throw invalid;
+      if (escape.includes('\n')) return '';
+      if (escape === '\\e') return '\x1b';
+      if (escape.length === 2) return JSON.parse(`"${escape}"`);
+      const point = parseInt(escape.slice(2), 16);
+      if (point > 0x10ffff || (point >= 0xd800 && point <= 0xdfff)) throw invalid;
+      return String.fromCodePoint(point);
+    });
+  }
+  function key() {
+    const parts = [];
+    do {
+      take(/^[ \t]+/);
+      const part = take(/^(?:[\w-]+|'[^'\r\n]*'|"(?:\\[^\r\n]|[^"\\\r\n])*")/);
+      if (!part || parts.length >= maxDepth) throw invalid;
+      parts.push(part[0] === '"' ? basic(part).slice(1, -1) : part[0] === "'" ? part.slice(1, -1) : part);
+      take(/^[ \t]+/);
+    } while (take(/^\./));
+    return parts;
+  }
+  function declare(scope, kind, parts) {
+    for (const name of parts.slice(0, -1)) {
+      if (!scope.has(name)) scope.set(name, { kind: kind === 'key' ? 'dotted' : undefined, keys: new Map() });
+      const parent = scope.get(name);
+      if (!parent.keys || (kind === 'key' && parent.kind !== 'dotted')) throw invalid;
+      scope = parent.keys;
+    }
+    const name = parts.at(-1), previous = scope.get(name);
+    // A header can fill an implicit parent; each array element starts a fresh scope.
+    if (previous && !(kind === 'table' && !previous.kind) && !(kind === 'array' && previous.kind === 'array')) throw invalid;
+    if (kind === 'key' && !take(/^=[ \t]*/)) throw invalid;
+    const node = kind === 'key' ? { kind, start: offset(), value: value(), end: offset() }
+      : { kind, keys: previous && kind === 'table' ? previous.keys : new Map() };
+    scope.set(name, node);
+    return node;
+  }
+  function value() {
+    const open = take(/^[\[{]/);
+    if (open) {
+      if (++depth > maxDepth) throw invalid;
+      const array = open === '[', items = array ? [] : new Map(), close = array ? /^\]/ : /^\}/;
+      take(space);
+      while (!take(close)) {
+        const start = offset(), item = array ? { start, value: value(), end: offset() } : declare(items, 'key', key());
+        if (array) items.push(item);
+        else item.from = start;
+        take(space);
+        if (take(close)) break;
+        if (!take(/^,/)) throw invalid;
+        item.comma = offset() - 1;
+        take(space);
+      }
+      depth--;
+      return items;
+    } else if (/^["']/.test(rest)) {
+      const multi = /^(?:"""|''')/.test(rest);
+      const str = rest[0] === '"' ? take(multi ? /^"""(?:[^"\\]|\\[\s\S]|"(?!""))*"{3,5}/ : /^"(?:\\[^\r\n]|[^"\\\r\n])*"/)
+        : take(multi ? /^'''[\s\S]*?'{3,5}/ : /^'[^'\r\n]*'/);
+      if (!str) throw invalid;
+      const content = multi ? str.slice(3, -3).replace(/^\r?\n/, '') : str.slice(1, -1);
+      return str[0] === '"' ? basic(content) : content;
+    } else if (!take(/^[+-]?(?:inf|nan)/)) {
+      const bool = take(/^(?:true|false)/);
+      if (bool) return bool === 'true';
+      const date = take(/^\d{4}-\d\d-\d\d/);
+      if (date && !formats.get('date').validate(date)) throw invalid;
+      if (date && !take(/^[Tt ](?=\d\d:)/)) return;
+      if (date || /^\d\d:/.test(rest)) {
+        if (!take(/^(?:[01]\d|2[0-3]):[0-5]\d(?::(?:[0-5]\d|60)(?:\.\d+)?)?/)) throw invalid;
+        if (date) take(/^(?:[Zz]|[+-](?:[01]\d|2[0-3]):[0-5]\d)/);
+        return;
+      }
+      const radix = take(/^(?:0x[\da-fA-F](?:_?[\da-fA-F])*|0o[0-7](?:_?[0-7])*|0b[01](?:_?[01])*)/);
+      const digits = (radix || take(/^[+-]?(?:0|[1-9](?:_?\d)*)(?:\.\d(?:_?\d)*)?(?:[eE][+-]?\d(?:_?\d)*)?/))?.replaceAll('_', '');
+      if (!Number.isFinite(Number(digits))) throw invalid;
+      if (!radix && /[.eE]/.test(digits)) return Number(digits);
+      const integer = BigInt(digits);
+      if (integer !== BigInt.asIntN(64, integer)) throw invalid;
+      return integer;
+    }
+  }
+  while (rest) {
+    const from = offset();
+    take(/^[ \t]+/);
+    const comment = !rest || /^[#\r\n]/.test(rest), header = take(/^\[{1,2}/);
+    let node;
+    if (header) {
+      table = key();
+      const array = header === '[[';
+      if (!take(array ? /^\]\]/ : /^\]/)) throw invalid;
+      owned = table[0] === 'mcp_servers' && table[1] === 'lucy';
+      if (owned && table.length !== 2 && !(table.length === 3 && table[2] === 'env')) throw unmanaged;
+      if (array && table[0] === 'mcp_servers' && (table.length <= 2 || owned)) throw invalid;
+      node = declare(root, array ? 'array' : 'table', table);
+      scope = node.keys;
+    } else if (!comment) {
+      const parts = key(), [group, server] = [...table, ...parts];
+      if (group === 'mcp_servers' && server === undefined) throw invalid;
+      node = declare(scope, 'key', parts);
+      if (!owned && group === 'mcp_servers' && server === 'lucy') throw unmanaged;
+      if (group === 'mcp_servers' && table.length + parts.length === 2 && !(node.value instanceof Map)) throw invalid;
+      if (owned && parts.length !== 1) throw unmanaged;
+      if (owned && table.length === 2) {
+        if (parts[0] === 'env' && node.value instanceof Map) node.keys = node.value;
+        else if (!validStdio(parts[0], node.value)) throw unmanaged;
+      }
+    }
+    if (take(/^[ \t]*(?:#[^\r\n]*)?(?:\r?\n|$)/) === undefined) throw invalid;
+    if (node && owned) {
+      node.from = from;
+      node.to = offset();
+    } else if (!entry) output += text.slice(from, offset());
+  }
+  const server = root.get('mcp_servers')?.keys.get('lucy'), env = server?.keys.get('env');
+  if (server) {
+    if (!env) throw unmanaged;
+    const values = Object.create(null);
+    for (const [key, { value }] of env.keys) {
+      if (!validEnvName.test(key) || typeof value !== 'string' || value.includes('\0')) throw unmanaged;
+      values[key] = value;
+    }
+    const drop = checkEnv(values, entry, account, platform);
+    if (entry) for (const key of drop) {
+      const { from, end, to, comma } = env.keys.get(key);
+      if (env.value instanceof Map) {
+        edits.push([from, end, '']);
+        if (comma) edits.push([comma, comma + 1, '']);
+      } else {
+        const comment = text.slice(end, to).trimStart();
+        edits.push([from, to, comment && text.slice(from, end).match(/^[ \t]*/)[0] + comment]);
+      }
+    }
+  }
+  const forwarded = server?.keys.get('env_vars'), seen = new Set();
+  if (forwarded) {
+    const blocked = platform === 'win32' ? managedEnv : conflicts;
+    for (const { start, end, value: name, comma } of forwarded.value) {
+      if (!validEnvName.test(name) || blocked.includes(envName(name, platform))) throw unmanaged;
+      if (entry && platform === 'linux' && seen.has(name)) {
+        edits.push([start, end, '']);
+        if (comma) edits.push([comma, comma + 1, '']);
+      } else seen.add(name);
+    }
+  }
+  if (!entry) return finalNewline ? output : output.replace(/\r?\n$/, '');
+  // Codex clears the session variables needed by secret-tool unless explicitly forwarded.
+  const session = platform === 'linux' ? ['DBUS_SESSION_BUS_ADDRESS', 'XDG_RUNTIME_DIR', 'DISPLAY'] : [];
+  const { env: vars, ...fields } = entry;
+  if (forwarded) {
+    const missing = session.filter((name) => !seen.has(name)), at = forwarded.start + 1;
+    if (missing.length) edits.push([at, at, JSON.stringify(missing).slice(1, -1) + (seen.size ? ',' : '')]);
+  } else if (session.length) fields.env_vars = session;
+  const encode = (value) => JSON.stringify(value).replaceAll('\x7f', '\\u007F');
+  for (const [node, suffix, values] of [[server, '', fields], [env, '.env', vars]]) {
+    const inline = node?.value instanceof Map;
+    let missing = '';
+    for (const [key, value] of Object.entries(values)) {
+      const field = node?.keys.get(key), current = field?.value;
+      if (current === value) continue;
+      if (Array.isArray(value) && Array.isArray(current)) {
+        const last = current.at(-1);
+        for (const [i, item] of current.entries()) {
+          if (i >= value.length) {
+            const comma = last.comma ? item.comma : current[i - 1]?.comma;
+            edits.push([item.start, item.end, '']);
+            if (comma) edits.push([comma, comma + 1, '']);
+          } else if (item.value !== value[i]) edits.push([item.start, item.end, encode(value[i])]);
+        }
+        if (value.length > current.length) {
+          const at = last?.end ?? field.end - 1;
+          edits.push([at, at, (last ? ',' : '') + encode(value.slice(current.length)).slice(1, -1)]);
+        }
+      } else if (field) edits.push([field.start, field.end, encode(value)]);
+      else missing += `${key} = ${encode(value)}${inline ? ', ' : nl}`;
+    }
+    if (!missing) continue;
+    if (inline) edits.push([node.start + 1, node.start + 1, missing]);
+    else if (node?.to === undefined) text += (text && !text.endsWith('\n') ? nl : '') + `[mcp_servers.lucy${suffix}]${nl}` + missing;
+    else edits.push([node.to, node.to, (node.to === text.length && !text.endsWith('\n') ? nl : '') + missing]);
+  }
+  for (const [start, end, raw] of edits.sort((a, b) => b[0] - a[0] || b[1] - a[1])) {
+    text = text.slice(0, start) + raw + text.slice(end);
+  }
+  return finalNewline ? text : text.replace(/\r?\n$/, '');
 }
