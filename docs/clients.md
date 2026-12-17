@@ -20,7 +20,7 @@ Quit the client, then run the command for Claude Code (`claude`), Cursor (`curso
 lucy-memory-mcp install --client claude
 ```
 
-Enter your API key at the hidden prompt or pipe it from a secret manager on stdin. Never pass it as an argument. The installer uses macOS Keychain, Linux `secret-tool` or Windows current-user DPAPI. If unavailable, configure stdio manually with `LUCY_MEMORY_TOKEN` in the host environment.
+Enter your API key at the hidden prompt or pipe it from a secret manager on stdin. Never pass it as an argument. The installer uses macOS Keychain, Linux `secret-tool` or Windows current-user DPAPI. If unavailable, configure stdio manually with `LUCY_MEMORY_TOKEN` in the host environment. At startup, an inherited `LUCY_MEMORY_TOKEN` takes precedence over the stored key.
 
 The installer registers `lucy` in your user config and checks recall without printing memories. To override `https://www.trylucy.ai`, add `--base-url https://your-api.example`. If recall fails, the registration stays in place; correct the key or URL and rerun install. Restart the client after installation.
 

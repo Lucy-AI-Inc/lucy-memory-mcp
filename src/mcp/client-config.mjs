@@ -60,7 +60,7 @@ export function editJson(text, entry) {
   return text.slice(0, at) + add + comma + text.slice(at);
 }
 
-export function editToml(text, entry) {
+export function editToml(text, entry, platform) {
   // Consume complete statements so table-like lines in multiline values stay opaque.
   let rest = text;
   const invalid = new Error('Invalid or unsupported TOML');
@@ -81,6 +81,29 @@ export function editToml(text, entry) {
     } while (take(/^\./));
     return parts;
   }
+  function declare(scope, parts, kind) {
+    for (const name of parts.slice(0, -1)) {
+      if (!scope.has(name)) scope.set(name, { keys: new Map() });
+      const parent = scope.get(name);
+      if (!parent.keys) throw invalid;
+      if (kind === 'key') {
+        if (parent.kind && parent.kind !== 'dotted') throw invalid;
+        parent.kind = 'dotted';
+      }
+      scope = parent.keys;
+    }
+    const name = parts.at(-1);
+    const previous = scope.get(name);
+    // A header can fill an implicit parent; each array element starts a fresh scope.
+    if (kind === 'table' && previous && !previous.kind) {
+      previous.kind = kind;
+      return previous.keys;
+    }
+    if (previous && (kind !== 'array' || previous.kind !== 'array')) throw invalid;
+    const keys = kind === 'key' ? undefined : new Map();
+    scope.set(name, { kind, keys });
+    return keys;
+  }
   function value() {
     take(/^[ \t]+/);
     if (take(/^\[/)) {
@@ -95,8 +118,9 @@ export function editToml(text, entry) {
       }
     } else if (take(/^\{[ \t]*/)) {
       if (take(/^\}/)) return;
+      const inline = new Map();
       do {
-        key();
+        declare(inline, key(), 'key');
         if (!take(/^=/)) throw invalid;
         value();
         take(/^[ \t]+/);
@@ -112,6 +136,8 @@ export function editToml(text, entry) {
     }
   }
   let output = '';
+  const root = new Map();
+  let scope = root;
   let table = [];
   let owned = false;
   while (rest) {
@@ -122,10 +148,12 @@ export function editToml(text, entry) {
     if (header) {
       table = key();
       if (!take(header === '[[' ? /^\]\]/ : /^\]/)) throw invalid;
+      scope = declare(root, table, header === '[[' ? 'array' : 'table');
       if (header === '[[' && table.length === 1 && table[0] === 'mcp_servers') throw invalid;
       owned = table[0] === 'mcp_servers' && table[1] === 'lucy';
     } else if (!comment) {
       const parts = key();
+      declare(scope, parts, 'key');
       if ((!table.length && parts[0] === 'mcp_servers')
           || (table.length === 1 && table[0] === 'mcp_servers' && parts[0] === 'lucy')) {
         throw invalid;
@@ -141,6 +169,7 @@ export function editToml(text, entry) {
   if (output && !output.endsWith('\n')) output += nl;
   return output + [
     '[mcp_servers.lucy]', `command = ${JSON.stringify(entry.command)}`, `args = ${JSON.stringify(entry.args)}`,
+    ...(platform === 'linux' ? ['env_vars = ["DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR"]'] : []),
     '[mcp_servers.lucy.env]',
     ...Object.entries(entry.env).map(([key, value]) => `${key} = ${JSON.stringify(value)}`), '',
   ].join(nl);

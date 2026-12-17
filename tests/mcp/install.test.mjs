@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
@@ -56,6 +56,7 @@ for (const [platform, client] of [['linux', 'cursor'], ['darwin', 'claude'], ['w
     assert.deepEqual(await cli(install), { code: 0, output: 'Recall: passed.\n' });
     const first = read(path);
     assert.ok(!first.includes(key));
+    if (client === 'codex') assert.doesNotMatch(first, /env_vars/);
     if (process.platform !== 'win32') assert.equal(statSync(path).mode & 0o777, 0o600);
     const env = client === 'codex'
       ? Object.fromEntries([...first.matchAll(/^(LUCY_\w+) = "([^"]+)"/gm)].map(([, k, v]) => [k, v]))
@@ -137,7 +138,7 @@ test('Codex honors CODEX_HOME and leaves unrelated tables and multiline values i
   const path = join(options.environment.CODEX_HOME, 'config.toml');
   const start = 'model = "a"\r\nnote = """\r\n[mcp_servers.lucy]\r\n"""\r\n'
     + `[mcp_servers]\r\nother = { args = ["keep"] }\r\n`;
-  const other = '# keep\r\n[mcp_servers.lucy2]\r\ncommand = "keep"\r\n[[tools]]\r\nid = 3\r\n';
+  const other = '# keep\r\n[mcp_servers.lucy2]\r\ncommand = "keep"\r\n[[tools]]\r\nid = 3\r\n[[tools]]\r\nid = 4\r\n';
   const old = '[mcp_servers."lucy"] # old\r\nargs = [\r\n["old"]\r\n]\r\n'
     + '[mcp_servers.lucy.http_headers]\r\nfoo = "remove"\r\n'
     + `[[ 'mcp_servers' . lucy . tools ]]\r\nname = 'remove'\r\n`;
@@ -154,6 +155,16 @@ test('Codex honors CODEX_HOME and leaves unrelated tables and multiline values i
   assert.equal(read(path), start + other);
 });
 
+test('Linux Codex passes only session variable names to the server', async (t) => {
+  const { home, options, cli } = fixture(t);
+  options.environment.DBUS_SESSION_BUS_ADDRESS = 'private-address';
+  options.environment.XDG_RUNTIME_DIR = 'private-dir';
+  assert.equal((await cli(['install', '--client', 'codex'])).code, 0);
+  const text = read(join(home, '.codex', 'config.toml'));
+  assert.match(text, /^env_vars = \["DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR"\]\n\[mcp_servers\.lucy\.env\]/m);
+  assert.doesNotMatch(text, /private-address|private-dir/);
+});
+
 test('Codex refuses unmanaged server keys and malformed TOML before touching config or store', async (t) => {
   const { home, options, calls, cli } = fixture(t);
   options.environment.CODEX_HOME = home;
@@ -163,6 +174,8 @@ test('Codex refuses unmanaged server keys and malformed TOML before touching con
     'mcp_servers.lucy.x = 1', '["mcp_servers"]\n"lu\\u0063y".x = 1', '[[mcp_servers]]',
     'model =', 'model = # missing', 'bad line', '[broken', 'x = [1,\n', 'x = "unterminated',
     '[mcp_servers.lucy]\ncommand =', 'x = """unterminated', 'x = 1 garbage', 'x = "bad\\q"',
+    'model = "a"\nmodel = "b"', '[a]\nx = 1\n"x" = 2', '[a]\n[b]\n[a]', '[a.b]\n["a".b]',
+    '[[a]]\nx = 1\nx = 2', 'a = { x = 1, x = 2 }', 'a.b = 1\na."b" = 2',
   ]) {
     writeFileSync(path, text);
     for (const action of ['install', 'uninstall']) {
@@ -173,6 +186,35 @@ test('Codex refuses unmanaged server keys and malformed TOML before touching con
     }
   }
   assert.equal(calls.length, 0);
+});
+
+test('a held profile lock blocks install and uninstall without changes', async (t) => {
+  const { home, calls, cli } = fixture(t);
+  const path = join(home, '.claude.json');
+  const lock = `${path}.lucy.lock`;
+  writeFileSync(path, '{}');
+  writeFileSync(lock, 'held');
+  for (const action of ['install', 'uninstall']) {
+    const { code, output } = await cli([action, '--client', 'claude']);
+    assert.equal(code, 1);
+    assert.match(output, /another install is running/i);
+    assert.ok(output.includes(lock));
+    assert.equal(read(path), '{}');
+    assert.equal(read(lock), 'held');
+  }
+  assert.equal(calls.length, 0);
+});
+
+test('a symlinked profile uses the same account as its real path', { skip: process.platform !== 'linux' }, async (t) => {
+  const { home, options, calls, cli } = fixture(t);
+  mkdirSync(join(home, 'real'));
+  symlinkSync(join(home, 'real'), join(home, 'alias'));
+  options.environment.CODEX_HOME = join(home, 'alias', 'profile');
+  assert.equal((await cli(['install', '--client', 'codex'])).code, 0);
+  const account = calls.at(-1).args.at(-1);
+  options.environment.CODEX_HOME = join(home, 'real', 'profile');
+  assert.equal((await cli(['uninstall', '--client', 'codex'])).code, 0);
+  assert.equal(calls.at(-1).args.at(-1), account);
 });
 
 test('a failed config write restores or clears the new key and never clears on uninstall', async (t) => {

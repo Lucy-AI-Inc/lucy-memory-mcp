@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
-import { lstatSync, readFileSync } from 'node:fs';
+import { closeSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, unlinkSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { resolve } from 'node:path';
+import { basename, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { AgentMemoryClient } from '../client/client.mjs';
@@ -40,10 +40,11 @@ async function readToken(stdin, stderr) {
 }
 
 export async function runInstaller([action, ...args], {
-  home = homedir(), environment = process.env, platform, run, fetchImpl,
+  home = homedir(), environment = process.env, platform = process.platform, run, fetchImpl,
   stdin = process.stdin, stderr = process.stderr, writeConfig = writeAtomic,
 } = {}) {
   let failure = usage;
+  let lock;
   try {
     const install = action === 'install';
     const string = { type: 'string', multiple: true };
@@ -58,12 +59,26 @@ export async function runInstaller([action, ...args], {
     const transport = createLucyHttpTransport({
       baseUrl, fetchImpl, allowInsecureLoopback: environment.LUCY_MEMORY_ALLOW_INSECURE_LOOPBACK === 'true',
     });
-    const path = {
+    const config = {
       claude: resolve(environment.CLAUDE_CONFIG_DIR || home, '.claude.json'),
       cursor: resolve(home, '.cursor', 'mcp.json'),
       codex: resolve(environment.CODEX_HOME || resolve(home, '.codex'), 'config.toml'),
     }[client];
-    const account = `${client}-${createHash('sha256').update(path).digest('hex').slice(0, 24)}`;
+    failure = 'Cannot read client config. Check file format and permissions.';
+    // The lock needs the directory, so even a new profile can be resolved in full.
+    mkdirSync(dirname(config), { recursive: true, mode: 0o700 });
+    const path = resolve(realpathSync(dirname(config)), basename(config));
+    const lockPath = `${path}.lucy.lock`;
+    try {
+      const fd = openSync(lockPath, 'wx', 0o600);
+      lock = lockPath;
+      closeSync(fd);
+    } catch (error) {
+      if (error.code === 'EEXIST') failure = `Another install is running. If none is running, delete ${lockPath} and retry.`;
+      throw error;
+    }
+    const canonical = platform === 'win32' ? path.toLowerCase() : path;
+    const account = `${client}-${createHash('sha256').update(canonical).digest('hex').slice(0, 24)}`;
     const env = {
       LUCY_MEMORY_TOKEN_SOURCE: 'keychain',
       LUCY_MEMORY_TOKEN_ACCOUNT: account,
@@ -74,14 +89,13 @@ export async function runInstaller([action, ...args], {
     const entry = install ? {
       command: process.execPath, args: [fileURLToPath(new URL('./bin.mjs', import.meta.url))], env,
     } : undefined;
-    failure = 'Cannot read client config. Check file format and permissions.';
     const stat = lstatSync(path, { throwIfNoEntry: false });
     if (stat && !stat.isFile()) throw new Error(failure);
     const toml = client === 'codex';
     const text = stat ? new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(readFileSync(path))
       : toml ? '' : '{}\n';
     if (toml) failure = 'Invalid or unsupported TOML. Check syntax and use [mcp_servers.lucy] instead of inline or dotted server keys.';
-    const updated = toml ? editToml(text, entry) : editJson(text, entry);
+    const updated = toml ? editToml(text, entry, platform) : editJson(text, entry);
 
     const store = { platform, home, environment, run };
     const storeError = new McpLifecycleError('SECURE_STORE_ERROR').message;
@@ -129,5 +143,14 @@ export async function runInstaller([action, ...args], {
     // Parser, helper and transport errors may contain private input.
     stderr.write(`${failure}\n`);
     return 1;
+  } finally {
+    if (lock) {
+      try {
+        unlinkSync(lock);
+      } catch {
+        stderr.write(`Unable to remove install lock. Delete ${lock} before retrying.\n`);
+        return 1;
+      }
+    }
   }
 }
