@@ -243,6 +243,21 @@ for (const custom of [false, true]) test(`Claude prefers legacy JSON and preserv
   assert.deepEqual([await cli(['uninstall', '--client', 'claude']), read(path), statSync(path).mode, read(fallback)], ['', before.trimEnd() + after.slice(1), mode, '{}']);
 });
 const codex = ['install', '--client', 'codex'], removeCodex = ['uninstall', '--client', 'codex'];
+test('Codex on Linux forwards session names and preserves equivalent values and comments byte-for-byte', async (t) => {
+  const { home, options, cli } = fixture(t), path = join(home, '.codex', 'config.toml');
+  options.environment.DBUS_SESSION_BUS_ADDRESS = 'unix:path=/private/bus';
+  await cli(codex);
+  const installed = read(path), session = 'env_vars = ["DBUS_SESSION_BUS_ADDRESS","XDG_RUNTIME_DIR","DISPLAY"]';
+  assert.ok(installed.includes(session) && !installed.includes(options.environment.DBUS_SESSION_BUS_ADDRESS));
+  const formatted = installed.replace(/^args = \[(.*)\]$/m, 'args = [\n  $1, # executable\n] # keep')
+    .replace('"keychain"', "'keychain'").replace(session, "env_vars = [\n  'DISPLAY', # fallback\n  { name = 'XDG_RUNTIME_DIR' },\n  'DBUS_SESSION_BUS_ADDRESS'\n]");
+  writeFileSync(path, formatted + '  LUCY_MEMORY_TOKEN = "old#value" # keep this\nLUCY_MEMORY_TRANSPORT_MODULE = "old"# and this');
+  await cli(codex);
+  assert.equal(read(path), formatted + '  # keep this\n# and this');
+  writeFileSync(path, installed.replace(session + '\n', ''));
+  await cli(codex);
+  assert.ok(read(path).includes(session));
+});
 test('Codex edits only managed fields and preserves TOML statements, comments, BOM, CRLF and mode', async (t) => {
   const { home, options, cli } = fixture(t), path = join(home, 'config.toml');
   options.environment.CODEX_HOME = home;
@@ -261,7 +276,7 @@ test('Codex edits only managed fields and preserves TOML statements, comments, B
   assert.doesNotMatch(installed, /(?<!\r)\n/);
   const [, env] = installed.split('[mcp_servers.lucy.env]\r\nLUCY_MEMORY_TOKEN_SOURCE');
   const header = `['mcp_servers' . "lu\\u0063y"] # keep\r\n`, extra = 'enabled = false\r\ncustom = { retry = 3 }\r\n';
-  const modified = before + header + extra + 'env_vars = ["LUCY_MEMORY_TOKEN","LANG",{ name = "LUCY_MEMORY_TRANSPORT_MODULE" }]\r\n'
+  const modified = before + header + extra + 'env_vars = ["LUCY_MEMORY_TOKEN","LANG",{ name = "DISPLAY" },"DISPLAY",{ name = "LUCY_MEMORY_TRANSPORT_MODULE" }]\r\n'
     + 'args = [\r\n "old",\r\n] # args\r\n\r\n' + after
     + '[mcp_servers.lucy.env]\r\n# local\r\nEXTRA = "keep"\r\nLUCY_MEMORY_TOKEN_SOURCE' + env.replace(',memory:propose', '')
     + 'LUCY_MEMORY_TOKEN = "old"\r\nLUCY_MEMORY_TRANSPORT_MODULE = "old"\r\nLUCY_MEMORY_ALLOW_INSECURE_LOOPBACK = "true"\r\n';
@@ -269,7 +284,7 @@ test('Codex edits only managed fields and preserves TOML statements, comments, B
   await cli(args);
   const updated = read(path);
   assert.ok(updated.startsWith(before + header) && updated.includes(extra) && updated.includes(' # args\r\n\r\n' + after));
-  assert.ok(updated.includes('env_vars = ["LANG",]\r\n'));
+  assert.ok(updated.includes('env_vars = ["DBUS_SESSION_BUS_ADDRESS","XDG_RUNTIME_DIR","LANG",{ name = "DISPLAY" },]\r\n'));
   assert.ok(updated.includes('# local\r\nEXTRA = "keep"\r\n') && updated.includes('LUCY_MEMORY_PERMISSIONS = "memory:read"'));
   assert.match(updated, /LUCY_MEMORY_ALLOW_INSECURE_LOOPBACK = "false"/);
   assert.doesNotMatch(updated, /"old"|(?<!\r)\n/);
@@ -307,12 +322,21 @@ test('Codex refuses invalid, ambiguous and unmanaged TOML before touching creden
   await refuse(valid.replace('memory:read', 'memory:write'), /LUCY_MEMORY_PERMISSIONS/, [codex]);
   await refuse(valid, /base URL.*uninstall/i, [[...codex, '--base-url', 'https://example.org']]);
 });
-test('Codex on Windows checks conflicting aliases before store access and normalizes env keys', async (t) => {
+test('Codex on Windows refuses incompatible fields and conflicting aliases before store access and normalizes env keys', async (t) => {
   const { home, cli, calls, options } = fixture(t, 'win32'), path = join(home, '.codex', 'config.toml');
   await cli(codex);
   const valid = read(path), lower = valid.replace(/LUCY_MEMORY_\w+/g, (key) => key.toLowerCase());
   const file = join(options.environment.APPDATA, 'lucy-memory-mcp', `${valid.match(/codex-[a-f0-9]{24}/)[0]}.dpapi`);
+  assert.doesNotMatch(valid, /env_vars/);
   calls.length = 0;
+  for (const text of [valid + 'EXTRA = true\n', valid + 'LUCY_MEMORY_TOKEN = ["old"]\n', valid + 'EXTRA.x = "nested"\n',
+    valid + '[mcp_servers.lucy.http_headers]\n', valid + '[mcp_servers.lucy.env.EXTRA]\n',
+    ...['url = "https://example.org"', 'bearer_token_env_var = "TOKEN"', 'http_headers = {}', 'env_http_headers.X = "HEADER"']
+      .map((field) => valid.replace('command =', `${field}\ncommand =`))]) {
+    writeFileSync(path, text);
+    assert.match(await cli(codex, 1, Readable.from(['new-key'])), /not managed/);
+    assert.deepEqual([read(path), read(file), calls], [text, ciphertext, []]);
+  }
   for (const [name, value, error] of [['Token_Source', 'other', /not managed/], ['Token_Account', account, /not managed/],
     ['Permissions', 'memory:read', /PERMISSIONS/], ['Base_Url', 'https://example.org', /base URL/]]) {
     const text = `${lower}Lucy_Memory_${name} = "${value}"\n`;
