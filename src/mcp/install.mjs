@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { AgentMemoryClient } from '../client/client.mjs';
 import { createLucyHttpTransport } from '../client/http-transport.mjs';
-import { editJson, editToml, writeAtomic } from './client-config.mjs';
+import { editJson, editToml, unmanaged, writeAtomic } from './client-config.mjs';
 import { McpLifecycleError } from './lifecycle.mjs';
 import { secureStore } from './secure-store.mjs';
 
@@ -22,14 +22,19 @@ async function readToken(stdin, stderr) {
       stderr.write('Lucy API key (hidden): ');
     }
     for await (const chunk of stdin.iterator({ destroyOnReturn: false })) {
+      if (!stdin.isTTY) {
+        if (token.length + chunk.length > 4096) throw new Error('Invalid input');
+        token += chunk;
+        continue;
+      }
       for (const ch of chunk.toString()) {
         if (ch === '\r' || ch === '\n') return token;
-        if (stdin.isTTY && (ch === '\b' || ch === '\x7f')) token = token.slice(0, -1);
+        if (ch === '\b' || ch === '\x7f') token = token.slice(0, -1);
         else if (/[!-~]/.test(ch) && token.length < 2000) token += ch;
         else throw new Error('Invalid input');
       }
     }
-    return token;
+    return stdin.isTTY ? token : /^[\r\n]*([!-~]{1,2000})[\r\n]*$/.exec(token)?.[1];
   } finally {
     stdin.pause();
     if (stdin.isTTY) {
@@ -43,18 +48,15 @@ export async function runInstaller([action, ...args], {
   home = homedir(), environment = process.env, platform = process.platform, run, fetchImpl,
   stdin = process.stdin, stderr = process.stderr, writeConfig = writeAtomic,
 } = {}) {
-  let failure = usage;
-  let lock;
+  let failure = usage, lock, memory;
   try {
     const install = action === 'install';
     const string = { type: 'string', multiple: true };
     const { values } = parseArgs({ args, options: { client: string, 'base-url': string } });
-    const client = values.client?.[0];
-    const urls = values['base-url'] ?? [];
+    const client = values.client?.[0], urls = values['base-url'] ?? [];
     if ((!install && action !== 'uninstall') || !['claude', 'cursor', 'codex'].includes(client)
         || values.client.length !== 1 || urls.length > (install ? 1 : 0)) throw new Error(usage);
-    const baseUrl = urls[0] ?? 'https://www.trylucy.ai';
-    const url = new URL(baseUrl);
+    const baseUrl = urls[0] ?? 'https://www.trylucy.ai', url = new URL(baseUrl);
     if (!/^https?:\/\//i.test(baseUrl) || /[\s?#]/.test(baseUrl) || url.username || url.password) throw new Error(usage);
     const transport = createLucyHttpTransport({
       baseUrl, fetchImpl, allowInsecureLoopback: environment.LUCY_MEMORY_ALLOW_INSECURE_LOOPBACK === 'true',
@@ -65,7 +67,6 @@ export async function runInstaller([action, ...args], {
       codex: resolve(environment.CODEX_HOME || resolve(home, '.codex'), 'config.toml'),
     }[client];
     failure = 'Cannot read client config. Check file format and permissions.';
-    // The lock needs the directory, so even a new profile can be resolved in full.
     mkdirSync(dirname(config), { recursive: true, mode: 0o700 });
     const path = resolve(realpathSync(dirname(config)), basename(config));
     const lockPath = `${path}.lucy.lock`;
@@ -80,21 +81,22 @@ export async function runInstaller([action, ...args], {
     const canonical = platform === 'win32' ? path.toLowerCase() : path;
     const account = `${client}-${createHash('sha256').update(canonical).digest('hex').slice(0, 24)}`;
     const env = {
-      LUCY_MEMORY_TOKEN_SOURCE: 'keychain',
-      LUCY_MEMORY_TOKEN_ACCOUNT: account,
-      LUCY_MEMORY_PERMISSIONS: 'memory:read,memory:propose',
-      LUCY_MEMORY_BASE_URL: baseUrl,
+      LUCY_MEMORY_TOKEN_SOURCE: 'keychain', LUCY_MEMORY_TOKEN_ACCOUNT: account,
+      LUCY_MEMORY_PERMISSIONS: 'memory:read,memory:propose', LUCY_MEMORY_BASE_URL: baseUrl,
       ...(url.protocol === 'http:' && { LUCY_MEMORY_ALLOW_INSECURE_LOOPBACK: 'true' }),
     };
     const entry = install ? {
       command: process.execPath, args: [fileURLToPath(new URL('./bin.mjs', import.meta.url))], env,
     } : undefined;
-    const stat = lstatSync(path, { throwIfNoEntry: false });
+    const stat = lstatSync(path, { throwIfNoEntry: false }), toml = client === 'codex';
     if (stat && !stat.isFile()) throw new Error(failure);
-    const toml = client === 'codex';
+    if (stat && platform !== 'win32' && !(stat.mode & 0o222)) {
+      failure = 'Client config is read-only.';
+      throw new Error(failure);
+    }
     const text = stat ? new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(readFileSync(path))
       : toml ? '' : '{}\n';
-    if (toml) failure = 'Invalid or unsupported TOML. Check syntax and use [mcp_servers.lucy] instead of inline or dotted server keys.';
+    if (toml) failure = 'Invalid or unsupported TOML. Check syntax and use [mcp_servers.lucy] for Lucy.';
     const updated = toml ? editToml(text, entry, platform) : editJson(text, entry);
 
     const store = { platform, home, environment, run };
@@ -134,23 +136,25 @@ export async function runInstaller([action, ...args], {
       await secureStore('clear', account, store);
       return 0;
     }
-    failure = 'Recall: failed. Installation kept; check your key and URL, then rerun install to retry.';
-    const memory = new AgentMemoryClient({ transport, token, permissions: ['memory:read'] });
-    await memory.recall(JSON.stringify({ query: 'connection check', scope: { kind: 'user' }, limit: 1 }));
-    stderr.write('Recall: passed.\n');
-    return 0;
-  } catch {
+    memory = new AgentMemoryClient({ transport, token, permissions: ['memory:read'] });
+  } catch (error) {
     // Parser, helper and transport errors may contain private input.
-    stderr.write(`${failure}\n`);
+    stderr.write(`${error === unmanaged ? unmanaged.message : failure}\n`);
     return 1;
   } finally {
     if (lock) {
-      try {
-        unlinkSync(lock);
-      } catch {
+      try { unlinkSync(lock); } catch {
         stderr.write(`Unable to remove install lock. Delete ${lock} before retrying.\n`);
         return 1;
       }
     }
+  }
+  try {
+    await memory.recall(JSON.stringify({ query: 'connection check', scope: { kind: 'user' }, limit: 1 }));
+    stderr.write('Recall: passed.\n');
+    return 0;
+  } catch {
+    stderr.write('Recall: failed. Installation kept; check your key and URL, then rerun install to retry.\n');
+    return 1;
   }
 }

@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process';
 import { readFileSync, rmSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { writeAtomic } from './client-config.mjs';
+import { validAccount, writeAtomic } from './client-config.mjs';
 import { McpLifecycleError } from './lifecycle.mjs';
 
 const service = 'lucy-memory-mcp';
@@ -27,9 +27,7 @@ function runHelper(file, args, input) {
 export async function secureStore(action, account, {
   platform = process.platform, environment = process.env, home = homedir(), run = runHelper,
 } = {}, token) {
-  if (typeof account !== 'string' || !/^(?:claude|cursor|codex)-[a-f0-9]{24}$/.test(account)) {
-    throw new McpLifecycleError('SECURE_STORE_ERROR');
-  }
+  if (!validAccount(account)) throw new McpLifecycleError('SECURE_STORE_ERROR');
   if (platform === 'linux') {
     const attributes = ['service', service, 'account', account];
     const command = action === 'store' ? ['store', '--label=Lucy Memory MCP'] : [action];
