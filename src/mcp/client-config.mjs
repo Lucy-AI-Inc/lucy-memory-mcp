@@ -60,42 +60,82 @@ export function editJson(text, entry) {
   return text.slice(0, at) + add + comma + text.slice(at);
 }
 
-const ownedTable = /^\[\s*(?:mcp_servers|"mcp_servers"|'mcp_servers')\s*\.\s*(?:lucy|"lucy"|'lucy')(?:\s*\.\s*(?:env|"env"|'env'))?\s*\]\s*(?:#.*)?$/;
-
 export function editToml(text, entry) {
-  let output = '';
-  let owned = false;
-  let quote = '';
-  let depth = 0;
-  for (const line of text.split(/(?<=\n)/)) {
-    const trimmed = line.trim();
-    if (!quote && !depth) {
-      if (trimmed.startsWith('[')) owned = ownedTable.test(trimmed);
-      if (!trimmed || trimmed.startsWith('#')) {
-        output += line;
-        continue;
+  // Consume complete statements so table-like lines in multiline values stay opaque.
+  let rest = text;
+  const invalid = new Error('Invalid or unsupported TOML');
+  if (/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]|\r(?!\n)/.test(text)) throw invalid;
+  function take(pattern) {
+    const token = pattern.exec(rest)?.[0];
+    if (token) rest = rest.slice(token.length);
+    return token;
+  }
+  function key() {
+    const parts = [];
+    do {
+      take(/^[ \t]+/);
+      const part = take(/^(?:[\w-]+|'[^'\r\n]*'|"(?:\\[^\r\n]|[^"\\\r\n])*")/);
+      if (!part) throw invalid;
+      parts.push(part[0] === '"' ? JSON.parse(part) : part[0] === "'" ? part.slice(1, -1) : part);
+      take(/^[ \t]+/);
+    } while (take(/^\./));
+    return parts;
+  }
+  function value() {
+    take(/^[ \t]+/);
+    if (take(/^\[/)) {
+      const space = /^(?:[ \t\r\n]|#[^\r\n]*)+/;
+      take(space);
+      while (!take(/^\]/)) {
+        value();
+        take(space);
+        if (take(/^\]/)) break;
+        if (!take(/^,/)) throw invalid;
+        take(space);
       }
-    }
-    if (!owned) output += line;
-    // A bracketed line inside a multiline value isn't a table boundary.
-    for (let i = 0; i < line.length; i++) {
-      const ch = line[i];
-      if (quote) {
-        if (ch === '\\' && quote[0] === '"') i++;
-        else if (line.startsWith(quote, i)) {
-          i += quote.length - 1;
-          if (quote.length === 3) while (line[i + 1] === ch) i++;
-          quote = '';
-        }
-      } else if (ch === '#') break;
-      else if (ch === '"' || ch === "'") {
-        quote = line.startsWith(ch.repeat(3), i) ? ch.repeat(3) : ch;
-        i += quote.length - 1;
-      } else if (ch === '[') depth++;
-      else if (ch === ']') depth--;
+    } else if (take(/^\{[ \t]*/)) {
+      if (take(/^\}/)) return;
+      do {
+        key();
+        if (!take(/^=/)) throw invalid;
+        value();
+        take(/^[ \t]+/);
+      } while (take(/^,/));
+      if (!take(/^\}/)) throw invalid;
+    } else if (rest.startsWith('"""')) {
+      if (!take(/^"""(?:[^"\\]|\\[\s\S]|"(?!""))*"{3,5}/)) throw invalid;
+    } else if (rest.startsWith("'''")) {
+      if (!take(/^'''[\s\S]*?'{3,5}/)) throw invalid;
+    } else if (!take(/^(?:"(?:\\(?:["\\bfnrt]|u[\da-fA-F]{4}|U[\da-fA-F]{8})|[^"\\\r\n])*"|'[^'\r\n]*')/)
+        && !take(/^(?:true|false|[+-]?(?:0|[1-9](?:_?\d)*)(?:\.\d+)?(?:[eE][+-]?\d+)?)/)) {
+      throw invalid;
     }
   }
-  if (quote || depth) throw new Error('Incomplete TOML value');
+  let output = '';
+  let table = [];
+  let owned = false;
+  while (rest) {
+    const start = rest;
+    take(/^[ \t]+/);
+    const comment = !rest || /^[#\r\n]/.test(rest);
+    const header = take(/^\[{1,2}/);
+    if (header) {
+      table = key();
+      if (!take(header === '[[' ? /^\]\]/ : /^\]/)) throw invalid;
+      if (header === '[[' && table.length === 1 && table[0] === 'mcp_servers') throw invalid;
+      owned = table[0] === 'mcp_servers' && table[1] === 'lucy';
+    } else if (!comment) {
+      const parts = key();
+      if ((!table.length && parts[0] === 'mcp_servers')
+          || (table.length === 1 && table[0] === 'mcp_servers' && parts[0] === 'lucy')) {
+        throw invalid;
+      }
+      if (!take(/^=/)) throw invalid;
+      value();
+    }
+    if (take(/^[ \t]*(?:#[^\r\n]*)?(?:\r?\n|$)/) === undefined) throw invalid;
+    if (!owned || comment) output += start.slice(0, start.length - rest.length);
+  }
   if (!entry) return output;
   const nl = text.includes('\r\n') ? '\r\n' : '\n';
   if (output && !output.endsWith('\n')) output += nl;

@@ -1,13 +1,14 @@
+import { createHash } from 'node:crypto';
 import { lstatSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { AgentMemoryClient } from '../client/client.mjs';
 import { createLucyHttpTransport } from '../client/http-transport.mjs';
 import { editJson, editToml, writeAtomic } from './client-config.mjs';
 import { McpLifecycleError } from './lifecycle.mjs';
-import { clients, secureStore } from './secure-store.mjs';
+import { secureStore } from './secure-store.mjs';
 
 const usage = 'Usage: lucy-memory-mcp install --client <claude|cursor|codex> [--base-url <https URL>]\n'
   + '       lucy-memory-mcp uninstall --client <claude|cursor|codex>';
@@ -40,7 +41,7 @@ async function readToken(stdin, stderr) {
 
 export async function runInstaller([action, ...args], {
   home = homedir(), environment = process.env, platform, run, fetchImpl,
-  stdin = process.stdin, stderr = process.stderr,
+  stdin = process.stdin, stderr = process.stderr, writeConfig = writeAtomic,
 } = {}) {
   let failure = usage;
   try {
@@ -49,7 +50,7 @@ export async function runInstaller([action, ...args], {
     const { values } = parseArgs({ args, options: { client: string, 'base-url': string } });
     const client = values.client?.[0];
     const urls = values['base-url'] ?? [];
-    if ((!install && action !== 'uninstall') || !clients.includes(client)
+    if ((!install && action !== 'uninstall') || !['claude', 'cursor', 'codex'].includes(client)
         || values.client.length !== 1 || urls.length > (install ? 1 : 0)) throw new Error(usage);
     const baseUrl = urls[0] ?? 'https://www.trylucy.ai';
     const url = new URL(baseUrl);
@@ -57,9 +58,15 @@ export async function runInstaller([action, ...args], {
     const transport = createLucyHttpTransport({
       baseUrl, fetchImpl, allowInsecureLoopback: environment.LUCY_MEMORY_ALLOW_INSECURE_LOOPBACK === 'true',
     });
+    const path = {
+      claude: resolve(environment.CLAUDE_CONFIG_DIR || home, '.claude.json'),
+      cursor: resolve(home, '.cursor', 'mcp.json'),
+      codex: resolve(environment.CODEX_HOME || resolve(home, '.codex'), 'config.toml'),
+    }[client];
+    const account = `${client}-${createHash('sha256').update(path).digest('hex').slice(0, 24)}`;
     const env = {
       LUCY_MEMORY_TOKEN_SOURCE: 'keychain',
-      LUCY_MEMORY_CLIENT: client,
+      LUCY_MEMORY_TOKEN_ACCOUNT: account,
       LUCY_MEMORY_PERMISSIONS: 'memory:read,memory:propose',
       LUCY_MEMORY_BASE_URL: baseUrl,
       ...(url.protocol === 'http:' && { LUCY_MEMORY_ALLOW_INSECURE_LOOPBACK: 'true' }),
@@ -67,40 +74,56 @@ export async function runInstaller([action, ...args], {
     const entry = install ? {
       command: process.execPath, args: [fileURLToPath(new URL('./bin.mjs', import.meta.url))], env,
     } : undefined;
-    const path = {
-      claude: join(home, '.claude.json'),
-      cursor: join(home, '.cursor', 'mcp.json'),
-      codex: join(environment.CODEX_HOME || join(home, '.codex'), 'config.toml'),
-    }[client];
     failure = 'Cannot read client config. Check file format and permissions.';
     const stat = lstatSync(path, { throwIfNoEntry: false });
     if (stat && !stat.isFile()) throw new Error(failure);
     const toml = client === 'codex';
     const text = stat ? new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(readFileSync(path))
       : toml ? '' : '{}\n';
+    if (toml) failure = 'Invalid or unsupported TOML. Check syntax and use [mcp_servers.lucy] instead of inline or dotted server keys.';
     const updated = toml ? editToml(text, entry) : editJson(text, entry);
-    if (!install && text === updated) return 0;
 
-    failure = 'Enter a non-empty API key on one line.';
-    const token = install ? await readToken(stdin, stderr) : undefined;
-    if (install && !token) throw new Error(failure);
-    if (install && urls.length && baseUrl.includes(token)) {
-      failure = 'Do not include the API key in the base URL.';
-      throw new Error(failure);
-    }
-    failure = new McpLifecycleError('SECURE_STORE_ERROR').message;
-    await secureStore(install ? 'store' : 'clear', client, { platform, home, environment, run }, token);
-    if (text !== updated) {
-      failure = 'Unable to update client config. Check for changes or permission errors and retry.';
+    const store = { platform, home, environment, run };
+    const storeError = new McpLifecycleError('SECURE_STORE_ERROR').message;
+    const writeError = 'Unable to update client config. Check for changes or permission errors and retry.';
+    function verifyConfig() {
+      failure = writeError;
       if (lstatSync(path, { throwIfNoEntry: false })?.ctimeMs !== stat?.ctimeMs) throw new Error(failure);
-      writeAtomic(path, updated, stat && (stat.mode & 0o777));
     }
+    let token, previous;
     if (install) {
-      failure = 'Recall: failed. Installation kept; check your key and URL, then rerun install to retry.';
-      const memory = new AgentMemoryClient({ transport, token, permissions: ['memory:read'] });
-      await memory.recall(JSON.stringify({ query: 'connection check', scope: { kind: 'user' }, limit: 1 }));
-      stderr.write('Recall: passed.\n');
+      failure = 'Enter a non-empty API key on one line.';
+      token = await readToken(stdin, stderr);
+      if (!token) throw new Error(failure);
+      if (urls.length && baseUrl.includes(token)) {
+        failure = 'Do not include the API key in the base URL.';
+        throw new Error(failure);
+      }
+      failure = storeError;
+      previous = await secureStore('lookup', account, store);
+      verifyConfig();
+      failure = storeError;
+      await secureStore('store', account, store, token);
     }
+    try {
+      verifyConfig();
+      if (text !== updated) writeConfig(path, updated, stat && (stat.mode & 0o777));
+    } catch (error) {
+      if (!install) throw error;
+      failure = 'Unable to update client config or restore the stored key. Rerun install.';
+      await secureStore(previous === undefined ? 'clear' : 'store', account, store, previous);
+      failure = writeError;
+      throw error;
+    }
+    if (!install) {
+      failure = storeError;
+      await secureStore('clear', account, store);
+      return 0;
+    }
+    failure = 'Recall: failed. Installation kept; check your key and URL, then rerun install to retry.';
+    const memory = new AgentMemoryClient({ transport, token, permissions: ['memory:read'] });
+    await memory.recall(JSON.stringify({ query: 'connection check', scope: { kind: 'user' }, limit: 1 }));
+    stderr.write('Recall: passed.\n');
     return 0;
   } catch {
     // Parser, helper and transport errors may contain private input.

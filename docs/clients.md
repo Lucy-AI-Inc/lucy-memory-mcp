@@ -26,6 +26,13 @@ The installer registers `lucy` in your user config and checks recall without pri
 
 Run `lucy-memory-mcp uninstall --client claude` with the same client name to remove its entry and stored key.
 
+From a source checkout, use:
+
+```sh
+node src/mcp/bin.mjs install --client claude
+node src/mcp/bin.mjs uninstall --client claude
+```
+
 ## Source-checkout command
 
 ```json
