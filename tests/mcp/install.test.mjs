@@ -300,7 +300,7 @@ test('Codex edits only managed fields and preserves TOML statements, comments, B
     + 'note = """basic\\\r\n   continued \\"""\r\n[mcp_servers.lucy]\r\n"""\r\n'
     + "literal = '''\r\n[mcp_servers.lucy.env]\r\n'''\r\n\r\n"
     + 'mcp_servers."other.server".args = [\r\n  { a.b = 1 }, # keep\r\n]\r\n';
-  const after = "# next\r\n[mcp_servers.lucy2]\r\ncommand = 'keep'\r\n[[tools]]\r\nid = 1\r\n[[tools]]\r\nid = 2\r\n";
+  const after = "# next\r\n[mcp_servers.lucy2]\r\ncommand = 'keep'\r\n[[examples]]\r\nid = 1\r\n[[examples]]\r\nid = 2\r\n";
   writeFileSync(path, before + after, { mode: 0o640 });
   const mode = statSync(path).mode, args = [...codex, '--base-url', 'https://example.org/a"\x7fb'];
   await cli(args);
@@ -339,7 +339,7 @@ test('Codex preserves multiline inline tables and edits only managed env values'
   await cli(codex);
   const [server, env] = read(path).split('[mcp_servers.lucy.env]\n');
   assert.ok(server.startsWith(before));
-  const inline = server + 'env = {\n  EXTRA = # keep\n    "\\e\\x41",\n  LUCY_MEMORY_ALLOW_INSECURE_LOOPBACK = "false",\n  '
+  const inline = server + 'env = {\n  EXTRA = "\\e\\x41", # keep\n  LUCY_MEMORY_ALLOW_INSECURE_LOOPBACK = "false",\n  '
     + env.trimEnd().replaceAll('\n', ',\n  ') + ',\n}\n';
   writeFileSync(path, inline);
   await cli(codex);
@@ -347,6 +347,9 @@ test('Codex preserves multiline inline tables and edits only managed env values'
   writeFileSync(path, inline.replace('EXTRA', 'LUCY_MEMORY_TOKEN = "old",EXTRA').replace('"false"', '"true"'));
   await cli(codex);
   assert.equal(read(path), inline);
+  writeFileSync(path, inline.replace(/}\n$/, '  LUCY_MEMORY_TOKEN = "old", # token\n  # local\n  LUCY_MEMORY_TRANSPORT_MODULE = "old" # module\n}\n'));
+  await cli(codex);
+  assert.equal(read(path), inline.replace(/}\n$/, '   # token\n  # local\n   # module\n}\n'));
   assert.deepEqual([await cli(removeCodex), read(path)], ['', before]);
 });
 test('Codex preserves nested inline tables, times and dotted keys alongside an explicit parent', async (t) => {
@@ -385,6 +388,7 @@ test('Codex refuses invalid, ambiguous and unmanaged TOML before touching creden
   }
   for (const text of [
     'a = "bad\\q"', 'a = """\\uD800"""', 'a = "\\U00110000"', "a = '''missing", 'a = """missing', 'a = "missing',
+    'a = { b\n= 1 }', 'a = { b =\n1 }', 'a = { b # c\n= 1 }', 'a = { b = # c\n1 }',
     'a = { k = 1,\n # duplicate\n "\\x6b" = 2,\n}', 'a = { k = 1\n b = 2 }', 'a = "\\x0"', 'a = 24:00', 'a = 1979-05-27T07:32+24:00',
     `a = ${'['.repeat(81)}1${']'.repeat(81)}`, `${'a.'.repeat(80)}a = 1`, '[[mcp_servers.other]]', 'mcp_servers.other = 1',
     'a = [1,\n', 'a = { k = 1, k = 2 }', 'a = 1 garbage', '[broken', '[a.]', '[[mcp_servers]]', 'mcp_servers = { lucy = {} }',

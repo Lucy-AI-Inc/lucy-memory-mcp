@@ -166,9 +166,7 @@ export function editToml(text, entry, account, platform) {
     const name = parts.at(-1), previous = scope.get(name);
     // A header can fill an implicit parent; each array element starts a fresh scope.
     if (previous && !(kind === 'table' && !previous.kind) && !(kind === 'array' && previous.kind === 'array')) throw invalid;
-    if (depth) take(space);
     if (kind === 'key' && !take(/^=[ \t]*/)) throw invalid;
-    if (depth) take(space);
     const node = kind === 'key' ? { kind, start: offset(), value: value(), end: offset() }
       : { kind, keys: previous && kind === 'table' ? previous.keys : new Map() };
     scope.set(name, node);
