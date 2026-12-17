@@ -90,7 +90,7 @@ async function productFailure(promise, code, status) {
   });
 }
 
-test('mock Lucy API sees exact exchange/acquire/release schemas and service authentication', async (t) => {
+test('mock Lucy API receives the expected requests with service authentication', async (t) => {
   const fake = await fakeProduct(t, (call) => {
     if (call.path.endsWith('/credential-exchange')) return { body: {
       access_token: 'lucy_xc1.claims.signature',
