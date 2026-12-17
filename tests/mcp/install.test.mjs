@@ -12,7 +12,6 @@ import { invalidRoot, secureStore } from '../../src/mcp/secure-store.mjs';
 
 const key = 'test-token', ciphertext = '01000000abcdefff', account = `claude-${'a'.repeat(24)}`, read = (path) => readFileSync(path, 'utf8');
 const markers = { LUCY_MEMORY_TOKEN_SOURCE: 'keychain', LUCY_MEMORY_TOKEN_ACCOUNT: account }, managed = JSON.stringify({ env: markers });
-const passthrough = `"LUCY_MEMORY_TOKEN",{ name = 'LUCY_MEMORY_TRANSPORT_MODULE', source = "local" }`;
 
 function fixture(t, platform = 'linux') {
   const home = mkdtempSync(join(tmpdir(), 'lucy-install-')).replace(/^\//, '//'); // Simulate UNC on POSIX.
@@ -39,20 +38,19 @@ function fixture(t, platform = 'linux') {
   return { home, options, calls, requests, cli, json: join(home, '.claude.json') };
 }
 
-for (const [platform, client] of [['linux', 'cursor'], ['darwin', 'claude'], ['win32', 'codex']]) {
+for (const [platform, client] of [['linux', 'cursor'], ['darwin', 'claude'], ['win32', 'cursor']]) {
   test(`${platform}: install, load and uninstall ${client} without disclosing the key`, async (t) => {
     const { home, calls, requests, options, cli } = fixture(t, platform), clear = platform === 'linux' ? 'clear' : 'delete-generic-password';
-    const path = join(home, { claude: '.claude.json', cursor: '.cursor/mcp.json', codex: '.codex/config.toml' }[client]);
+    const path = join(home, client === 'claude' ? '.claude.json' : '.cursor/mcp.json');
     const install = ['install', '--client', client], uninstall = ['uninstall', '--client', client], windows = platform === 'win32';
-    if (client === 'cursor') Object.assign(options.environment, { CODEX_HOME: 'relative', CLAUDE_CONFIG_DIR: 'relative' });
+    if (client === 'cursor') options.environment.CLAUDE_CONFIG_DIR = 'relative';
     assert.deepEqual([await cli(uninstall), existsSync(path)], ['', false]);
     if (!windows) assert.equal(calls[0].args[0], clear);
     assert.equal(await cli(install), 'Recall: passed.\n');
     const first = read(path);
-    assert.ok(!first.includes(key) && (client !== 'codex' || !first.includes('env_vars')));
+    assert.ok(!first.includes(key));
     if (process.platform !== 'win32') assert.equal(statSync(path).mode & 0o777, 0o600);
-    const env = client === 'codex' ? Object.fromEntries([...first.matchAll(/^(LUCY_\w+) = "([^"]+)"/gm)].map(([, k, v]) => [k, v]))
-      : JSON.parse(first).mcpServers.lucy.env;
+    const env = JSON.parse(first).mcpServers.lucy.env;
     const { LUCY_MEMORY_BASE_URL: url, LUCY_MEMORY_PERMISSIONS: permissions, LUCY_MEMORY_TOKEN_ACCOUNT: account } = env;
     assert.deepEqual([url, permissions, env.LUCY_MEMORY_TOKEN], ['https://www.trylucy.ai', 'memory:read,memory:propose', undefined]);
     assert.match(account, new RegExp(`^${client}-[a-f0-9]{24}$`));
@@ -69,21 +67,30 @@ for (const [platform, client] of [['linux', 'cursor'], ['darwin', 'claude'], ['w
     } else if (windows) {
       assert.match(store.file, /powershell\.exe$/);
       assert.deepEqual([store.input, read(file), lookup.input], [key, ciphertext, ciphertext]);
-      const withVars = first.replace('command =', 'env_vars = ["LANG"]\ncommand =');
-      writeFileSync(path, withVars.replace('["LANG"', `[${passthrough},"LANG"`));
-      assert.deepEqual([await cli(install), read(path)], ['Recall: passed.\n', withVars]);
     } else assert.deepEqual([store.file, store.input, lookup.args[0]], ['secret-tool', key, 'lookup']);
     if (!windows) assert.equal(lookup.args.at(-1), account);
     await cli(uninstall);
     const after = read(path), count = calls.length, cleared = calls.at(platform === 'linux' ? -2 : -1).args[0];
-    if (windows) assert.deepEqual([after, existsSync(file)], ['', false]);
-    else assert.deepEqual([JSON.parse(after).mcpServers, cleared], [{}, clear]);
+    assert.deepEqual(JSON.parse(after).mcpServers, {});
+    if (windows) assert.equal(existsSync(file), false);
+    else assert.equal(cleared, clear);
     if (windows) writeFileSync(file, ciphertext);
     assert.deepEqual([await cli(uninstall), read(path), windows ? existsSync(file) : calls[count].args.at(-1)], ['', after, windows ? false : account]);
     const argv = JSON.stringify(calls.map(({ file, args }) => [file, args]));
     assert.ok(!argv.includes(key) && !argv.includes(Buffer.from(key).toString('hex')));
   });
 }
+for (const platform of ['win32', 'linux']) test(`${platform}: reinstall matches conflicting env keys by platform`, async (t) => {
+  const { cli, json } = fixture(t, platform), args = ['install', '--client', 'claude'];
+  await cli(args);
+  const config = JSON.parse(read(json)), env = config.mcpServers.lucy.env;
+  const mixed = { lucy_memory_token: 'old', Lucy_Memory_Transport_Module: 'old' };
+  const expected = { ...env, EXTRA: 'keep', ...(platform === 'linux' && mixed) };
+  Object.assign(env, mixed, { EXTRA: 'keep', LUCY_MEMORY_TOKEN: 'old', LUCY_MEMORY_TRANSPORT_MODULE: 'old' });
+  writeFileSync(json, JSON.stringify(config));
+  await cli(args);
+  assert.deepEqual(JSON.parse(read(json)).mcpServers.lucy.env, expected);
+});
 for (const action of ['lookup', 'clear']) test(`macOS ${action}: exit 44 requires a missing item diagnostic`, async (t) => {
   let stderr = 'security: The specified item could not be found in the keychain.\n';
   t.mock.method(childProcess, 'execFile', (_, args, options, done) =>
@@ -127,73 +134,26 @@ for (const custom of [false, true]) test(`Claude prefers legacy JSON and preserv
     { ...entry, enabled: false, env: { ...env, LUCY_MEMORY_BASE_URL: 'https://example.org' } });
   assert.deepEqual([await cli(['uninstall', '--client', 'claude']), read(path), statSync(path).mode, read(fallback)], ['', before.trimEnd() + after.slice(1), mode, '{}']);
 });
-test('Codex honors CODEX_HOME, preserves unrelated TOML and passes only session variable names', async (t) => {
-  const { home, options, calls, cli } = fixture(t), args = ['install', '--client', 'codex', '--base-url', 'https://example.org/a\x7fb'];
-  Object.assign(options.environment, { CODEX_HOME: join(home, 'custom'), DBUS_SESSION_BUS_ADDRESS: 'private-address', XDG_RUNTIME_DIR: 'private-dir' });
-  await cli(args);
-  const account = calls.at(-1).args.at(-1), path = join(options.environment.CODEX_HOME, 'config.toml');
-  assert.match(read(path), /^env_vars = \["DBUS_SESSION_BUS_ADDRESS","XDG_RUNTIME_DIR"\]$/m);
-  const start = '\uFEFFmodel = "\\U0010FFFF"\r\nnote = """\\uD7FF\\\r\n  \\\\q\r\n[mcp_servers.lucy]\r\n"""\r\n'
-    + 'dates = [1979-05-27T07:32:00Z, 1979-05-27 07:32:00.123-07:00, 2024-02-29t07:32:00, 2024-02-29, 07:32:00.1, 23:59:60]\r\n'
-    + 'numbers = [0x7fff_ffff_ffff_ffff, 0o7_55, 0b10_01, -9_223_372_036_854_775_808, 1_2.3_4e+1_0]\r\n'
-    + 'mcp_servers.other.command = "node"\r\nmcp_servers.other.args = ["keep"]\r\n';
-  const other = '# keep\r\n[mcp_servers.lucy2]\r\ncommand = "keep"\r\n[[tools]]\r\nid = 3\r\n[[tools]]\r\nid = 4\r\n';
-  const extras = `enabled = false\r\ntool_timeout_sec = 42\r\nenabled_tools = ["keep"]\r\n[[ 'mcp_servers' . lucy . tools ]]\r\nname = 'keep'\r\n`;
-  const keep = `"LANG", # keep\r\n{ name = 'LC_ALL', source = "local" },{name="DBUS_SESSION_BUS_ADDRESS"}`;
-  const env = `[mcp_servers.lucy.env]\r\nLUCY_MEMORY_TOKEN_SOURCE = 'keychain'\r\nLUCY_MEMORY_TOKEN_ACCOUNT = "${account}"\r\n`;
-  writeFileSync(path, start + `[mcp_servers."lucy"] # old\r\nenv_vars = [${keep},${passthrough}]\r\nargs = [\r\n["old"]\r\n]\r\n` + extras + other + env
-    + 'LUCY_MEMORY_TOKEN = "old"\r\nLUCY_MEMORY_TRANSPORT_MODULE = "old"\r\nLUCY_MEMORY_BASE_URL = "old"\r\nEXTRA = "keep"\r\n');
-  await cli(args);
-  const first = read(path);
-  assert.ok(first.startsWith(start) && first.includes(extras + other) && first.includes('EXTRA = "keep"') && first.includes('https://example.org/a\\u007Fb'));
-  assert.doesNotMatch(first, /"old"|private-address|private-dir|LUCY_MEMORY_(TOKEN|TRANSPORT_MODULE)\s*=/);
-  assert.ok(first.includes(`env_vars = [${keep},"XDG_RUNTIME_DIR"]\r\n`));
-  assert.deepEqual([await cli(args), read(path)], ['Recall: passed.\n', first]);
-  assert.deepEqual([await cli(['uninstall', '--client', 'codex']), read(path)], ['', start + other]);
-  const siblings = [start, '[mcp_servers]\r\nother = { args = ["keep"] }\r\n'];
-  for (const sibling of siblings) for (const invalid of ['[[mcp_servers.lucy]]', '[mcp_servers.lucy]\r\nenv_vars = "LANG"', '[mcp_servers.lucy]\r\nenv_vars = [{ name = 42 }]']) {
-    const text = sibling + other + invalid + '\r\n[[mcp_servers.lucy.tools]]\r\nname = "remove"\r\n' + env, count = calls.length;
-    writeFileSync(path, text);
-    assert.match(await cli(args, 1), /TOML/);
-    assert.deepEqual([read(path), calls.length], [text, count]);
-    assert.deepEqual([await cli(['uninstall', '--client', 'codex']), read(path)], ['', sibling + other]);
-  }
-});
 test('install and uninstall refuse invalid, unmanaged, read-only or locked configs before store access', async (t) => {
-  const { home, options, calls, cli, json } = fixture(t), toml = join(home, 'config.toml'), lock = `${json}.lucy.lock`;
-  options.environment.CODEX_HOME = home;
-  async function refuse(path, text, message, mode = 0o600) {
-    writeFileSync(path, text, { mode });
+  const { calls, cli, json } = fixture(t), lock = `${json}.lucy.lock`;
+  async function refuse(text, message, mode = 0o600) {
+    writeFileSync(json, text, { mode });
     for (const action of ['install', 'uninstall']) {
-      const output = await cli([action, '--client', path === toml ? 'codex' : 'claude'], 1);
+      const output = await cli([action, '--client', 'claude'], 1);
       assert.match(output, message, text);
       if (existsSync(lock)) assert.ok(output.includes(lock));
-      assert.deepEqual([read(path), calls.length], [text, 0]);
+      assert.deepEqual([read(json), calls.length], [text, 0]);
     }
   }
   const copied = `{"mcpServers":{"lucy":${managed}}}`, mismatch = /remove.*manually.*delete.*credential/i;
-  if (process.platform !== 'win32') await refuse(json, copied, /read-only/i, 0o444);
+  if (process.platform !== 'win32') await refuse(copied, /read-only/i, 0o444);
   rmSync(json, { force: true });
-  await refuse(json, copied, mismatch);
-  await refuse(toml, `[mcp_servers.lucy.env]\nLUCY_MEMORY_TOKEN_SOURCE="keychain"\nLUCY_MEMORY_TOKEN_ACCOUNT="codex-${'a'.repeat(24)}"`, mismatch);
-  for (const text of ['', '{', '[]', '{"mcpServers":null}']) await refuse(json, text, /config/);
+  await refuse(copied, mismatch);
+  for (const text of ['', '{', '[]', '{"mcpServers":null}']) await refuse(text, /config/);
   const unmanaged = ['null', '{"command":"node"}', managed.replace(account, 'bad'), managed.replace('keychain', 'other')];
-  for (const value of unmanaged) await refuse(json, `{"mcpServers":{"lucy":${value}}}`, /lucy.*not managed/i);
-  for (const text of [
-    '[mcp_servers.lucy]\ncommand = "node"', '[mcp_servers.lucy.env]\nLUCY_MEMORY_TOKEN_SOURCE = "keychain"\nLUCY_MEMORY_TOKEN_ACCOUNT = "bad"',
-    `[mcp_servers.lucy.env]\nLUCY_MEMORY_TOKEN_SOURCE = """\\nkeychain"""\nLUCY_MEMORY_TOKEN_ACCOUNT = "${account}"`,
-    '[mcp_servers]\nlucy = { command = "node" }', 'mcp_servers.lucy.x = 1', '["mcp_servers"]\n"lu\\u0063y".x = 1',
-  ]) await refuse(toml, text, /lucy.*not managed/i);
-  for (const text of [
-    'mcp_servers = { other = { command = "keep" } }', '[[mcp_servers]]', 'mcp_servers.other.x = 1\n[mcp_servers.other]',
-    'x = 9223372036854775808', 'x = -9223372036854775809', 'x = 0x8000_0000_0000_0000', 'x = 0o1000000000000000000000', `x = 0b1${'0'.repeat(63)}`,
-    'x = 2023-02-29', 'x = 25:01:00', 'x = 0b102', 'x = 1.2__3', 'x = 2025-01-01T24:59:00+01:00', 'x = 2025-01-01T23:60:00+00:01', 'x = 23:59:61',
-    'model =', 'model = # missing', 'bad line', '[broken', 'x = [1,\n', 'x = "unterminated', 'x = 1e999', 'x = -1.0e9_99', 'x = """unterminated',
-    '[mcp_servers.lucy]\ncommand =', 'x = 1 garbage', 'x = "bad\\q"', 'x = """bad\\q"""', 'x = "\\uD800"', 'x = """\\U0000DFFF"""', 'x = "\\U00110000"', '"\\uD800" = 1',
-    'model = "a"\nmodel = "b"', '[a]\nx = 1\n"x" = 2', '[a]\n[b]\n[a]', '[a.b]\n["a".b]', '[[a]]\nx = 1\nx = 2', 'a = { x = 1, x = 2 }', 'a.b = 1\na."b" = 2',
-  ]) await refuse(toml, text, /TOML/);
+  for (const value of unmanaged) await refuse(`{"mcpServers":{"lucy":${value}}}`, /lucy.*not managed/i);
   writeFileSync(lock, 'held');
-  await refuse(json, '{}', /another install is running/i);
+  await refuse('{}', /another install is running/i);
   assert.equal(read(lock), 'held');
 });
 for (const signal of ['SIGINT', 'SIGTERM']) test(`${signal} during store defers exit until unlock and skips recall`, async (t) => {
@@ -202,17 +162,21 @@ for (const signal of ['SIGINT', 'SIGTERM']) test(`${signal} during store defers 
   await cli(['install', '--client', 'claude'], 1);
   assert.deepEqual([existsSync(json), existsSync(lock), requests, options.signals.eventNames()], [true, false, [], []]);
 });
-test('a missing symlinked profile uses the same account as its real path', { skip: process.platform !== 'linux' }, async (t) => {
+test('Claude normalizes .. before following symlinks and shares the selected profile lock and account', { skip: process.platform !== 'linux' }, async (t) => {
   const { home, options, calls, cli } = fixture(t), real = join(home, 'nested', 'real'), alias = join(home, 'alias');
   mkdirSync(real, { recursive: true });
   symlinkSync(real, alias);
-  const via = `${alias}/../real/profile`, profile = join(real, 'profile');
-  for (const [action, dir] of [['uninstall', via], ['install', via], ['install', join(alias, 'profile')], ['install', via], ['uninstall', profile]]) {
-    options.environment.CODEX_HOME = dir;
-    await cli([action, '--client', 'codex']);
-    if (action === 'uninstall' && dir === via) rmSync(profile, { recursive: true });
-    assert.equal(calls.at(-1).args.at(-1), calls[0].args.at(-1));
-  }
+  const path = join(real, 'work', '.claude.json'), args = ['install', '--client', 'claude'];
+  options.environment.CLAUDE_CONFIG_DIR = `${alias}/../alias/work`;
+  await cli(args);
+  const account = JSON.parse(read(path)).mcpServers.lucy.env.LUCY_MEMORY_TOKEN_ACCOUNT;
+  assert.equal(existsSync(join(home, 'nested', 'alias')), false);
+  options.environment.CLAUDE_CONFIG_DIR = join(real, 'work');
+  await cli(args);
+  assert.equal(calls.at(-1).args.at(-1), account);
+  writeFileSync(`${path}.lucy.lock`, 'held');
+  options.environment.CLAUDE_CONFIG_DIR = join(alias, 'work');
+  assert.match(await cli(args, 1), /another install is running/i);
 });
 test('a locked key blocks replacement; failed installs roll back under lock even after interruption', async (t) => {
   const { json: path, options, calls, cli } = fixture(t), lock = `${path}.lucy.lock`;
@@ -244,26 +208,24 @@ test('a locked key blocks replacement; failed installs roll back under lock even
   await cli(['uninstall', '--client', 'claude'], 1);
   assert.deepEqual([calls, read(path)], [['write'], original]);
 });
-for (const [client, variable, file] of [['claude', 'CLAUDE_CONFIG_DIR', '.claude.json'], ['codex', 'CODEX_HOME', 'config.toml']]) {
-  test(`${client} isolates keys by profile and retries cleanup after a failed clear`, async (t) => {
-    const { home, options, calls, cli } = fixture(t), install = ['install', '--client', client], uninstall = ['uninstall', '--client', client];
-    options.environment = { APPDATA: 'relative', SystemRoot: 'relative' };
-    await cli(install);
-    const first = calls.at(-1).args.at(-1), dir = join(home, 'second');
-    options.environment[variable] = dir;
-    await cli(install);
-    const second = calls.at(-1).args.at(-1), path = join(dir, file), attrs = ['service', 'lucy-memory-mcp', 'account', second];
-    assert.ok(first !== second && read(path).includes(second));
-    t.mock.method(options, 'run', () => { throw new Error(key); }, { times: 1 });
-    assert.match(await cli(uninstall, 1), /rerun uninstall/i);
-    assert.ok(!read(path).includes(second));
-    await cli(uninstall);
-    assert.deepEqual(calls.slice(-2).map((c) => c.args), [['clear', ...attrs], ['search', '--all', ...attrs]]);
-  });
-}
+test('Claude isolates keys by profile and retries cleanup after a failed clear', async (t) => {
+  const { home, options, calls, cli } = fixture(t), install = ['install', '--client', 'claude'], uninstall = ['uninstall', '--client', 'claude'];
+  options.environment = { APPDATA: 'relative', SystemRoot: 'relative' };
+  await cli(install);
+  const first = calls.at(-1).args.at(-1), dir = join(home, 'second');
+  options.environment.CLAUDE_CONFIG_DIR = dir;
+  await cli(install);
+  const second = calls.at(-1).args.at(-1), path = join(dir, '.claude.json'), attrs = ['service', 'lucy-memory-mcp', 'account', second];
+  assert.ok(first !== second && read(path).includes(second));
+  t.mock.method(options, 'run', () => { throw new Error(key); }, { times: 1 });
+  assert.match(await cli(uninstall, 1), /rerun uninstall/i);
+  assert.ok(!read(path).includes(second));
+  await cli(uninstall);
+  assert.deepEqual(calls.slice(-2).map((c) => c.args), [['clear', ...attrs], ['search', '--all', ...attrs]]);
+});
 test('invalid roots, arguments, piped keys and TTY store failures leave no registration', async (t) => {
   const { home, options, calls, requests, cli } = fixture(t), args = ['install', '--client', 'cursor'];
-  for (const [name, client] of [['Home', 'cursor'], ['CLAUDE_CONFIG_DIR', 'claude'], ['CODEX_HOME', 'codex'], ['APPDATA'], ['SystemRoot']]) {
+  for (const [name, client] of [['Home', 'cursor'], ['CLAUDE_CONFIG_DIR', 'claude'], ['APPDATA'], ['SystemRoot']]) {
     for (const root of ['\\profiles\\work', '/profiles/work', 'C:work', '\\\\server'])
       assert.equal(invalidRoot({ [name]: root }, 'win32', client, name === 'Home' ? root : undefined), name);
     assert.equal(invalidRoot({ APPDATA: 'C:\\profiles', SystemRoot: 'D:/Windows', [name]: '\\\\server\\share' }, 'win32', client), undefined);
@@ -278,7 +240,7 @@ test('invalid roots, arguments, piped keys and TTY store failures leave no regis
   options.platform = 'linux';
   for (const invalid of [
     ['unknown'], ['install'], ['install', '--client', 'unknown'], [...args, '--token', key],
-    [...args, key], [...args, '--client', 'codex'], ['uninstall', '--client', 'cursor', '--base-url', 'https://example.org'],
+    [...args, key], [...args, '--client', 'claude'], ['uninstall', '--client', 'cursor', '--base-url', 'https://example.org'],
     ...['file:///a', 'http://example.org', 'http://localhost', `https://${key}@example.org`].map((url) => [...args, '--base-url', url]),
   ]) assert.match(await cli(invalid, 1), /^Usage:/);
   for (const chunks of [[], [`${key}\nextra`], [key, '\r\n', '\nsecond\n'], [key, '\n'.repeat(4096)]]) await cli(args, 1, Readable.from(chunks));
