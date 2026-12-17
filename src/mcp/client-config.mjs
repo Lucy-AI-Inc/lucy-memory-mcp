@@ -56,9 +56,15 @@ export function editJson(text, entry, account) {
   if (lucy) {
     const env = root.mcpServers.lucy?.env;
     checkOwner(env?.LUCY_MEMORY_TOKEN_SOURCE, env?.LUCY_MEMORY_TOKEN_ACCOUNT, account);
-    return entry
-      ? text.slice(0, lucy.start) + JSON.stringify(entry) + text.slice(lucy.end)
-      : text.slice(0, lucy.removeFrom) + text.slice(lucy.removeTo);
+    if (!entry) return text.slice(0, lucy.removeFrom) + text.slice(lucy.removeTo);
+    const { env: vars, ...server } = entry, envAt = member(text, lucy.start, 'env').start;
+    if (env.LUCY_MEMORY_ALLOW_INSECURE_LOOPBACK !== undefined) vars.LUCY_MEMORY_ALLOW_INSECURE_LOOPBACK ??= 'false';
+    for (const [at, fields] of [[envAt, vars], [lucy.start, server]]) for (const [key, value] of Object.entries(fields)) {
+      const field = member(text, at, key), raw = JSON.stringify(value);
+      text = field ? text.slice(0, field.start) + raw + text.slice(field.end)
+        : text.slice(0, at + 1) + `"${key}":${raw},` + text.slice(at + 1);
+    }
+    return text;
   }
   if (!entry) return text;
   const at = (servers?.start ?? open) + 1;
@@ -70,7 +76,7 @@ export function editJson(text, entry, account) {
 export function editToml(text, entry, account, platform) {
   // Consume complete statements so table-like lines in multiline values stay opaque.
   let rest = text;
-  const invalid = new Error('Invalid or unsupported TOML');
+  const invalid = new Error('Invalid or unsupported TOML'), offset = () => text.length - rest.length;
   if (/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]|\r(?!\n)/.test(text)) throw invalid;
   function take(pattern) {
     const token = pattern.exec(rest)?.[0];
@@ -111,13 +117,10 @@ export function editToml(text, entry, account, platform) {
     }
     const name = parts.at(-1), previous = scope.get(name);
     // A header can fill an implicit parent; each array element starts a fresh scope.
-    if (kind === 'table' && previous && !previous.kind) {
-      previous.kind = kind;
-      return previous.keys;
-    }
-    if (previous && (kind !== 'array' || previous.kind !== 'array')) throw invalid;
-    if (kind === 'key' && !take(/^=/)) throw invalid;
-    const node = kind === 'key' ? { kind, value: value() } : { kind, keys: new Map() };
+    if (previous && !(kind === 'table' && !previous.kind) && !(kind === 'array' && previous.kind === 'array')) throw invalid;
+    if (kind === 'key' && !take(/^=[ \t]*/)) throw invalid;
+    const node = kind === 'key' ? { kind, start: offset(), value: value(), end: offset() }
+      : { kind, keys: kind === 'table' && previous ? previous.keys : new Map() };
     scope.set(name, node);
     return node.keys;
   }
@@ -161,19 +164,19 @@ export function editToml(text, entry, account, platform) {
       }
       const radix = take(/^(?:0x[\da-fA-F](?:_?[\da-fA-F])*|0o[0-7](?:_?[0-7])*|0b[01](?:_?[01])*)/);
       const number = radix || take(/^[+-]?(?:0|[1-9](?:_?\d)*)(?:\.\d(?:_?\d)*)?(?:[eE][+-]?\d(?:_?\d)*)?/);
-      if (!number) throw invalid;
-      if (!radix && /[.eE]/.test(number)) return;
-      const integer = BigInt(number.replaceAll('_', ''));
+      const digits = number?.replaceAll('_', '');
+      if (!Number.isFinite(Number(digits))) throw invalid;
+      if (!radix && /[.eE]/.test(digits)) return;
+      const integer = BigInt(digits);
       if (integer !== BigInt.asIntN(64, integer)) throw invalid;
     }
   }
-  const root = new Map(), registrations = new Set();
+  const root = new Map(), registrations = new Set(), nl = text.includes('\r\n') ? '\r\n' : '\n', edits = [];
   let scope = root, table = [], owned = false, output = '';
   while (rest) {
     const start = rest;
     take(/^[ \t]+/);
-    const comment = !rest || /^[#\r\n]/.test(rest);
-    const header = take(/^\[{1,2}/);
+    const comment = !rest || /^[#\r\n]/.test(rest), header = take(/^\[{1,2}/);
     if (header) {
       table = key();
       if (!take(header === '[[' ? /^\]\]/ : /^\]/)) throw invalid;
@@ -182,27 +185,40 @@ export function editToml(text, entry, account, platform) {
       owned = table[0] === 'mcp_servers' && table[1] === 'lucy';
       if (owned) registrations.add(root.get('mcp_servers').keys.get('lucy').keys);
     } else if (!comment) {
-      const parts = key();
-      const [group, server] = [...table, ...parts];
+      const parts = key(), [group, server] = [...table, ...parts];
       if (group === 'mcp_servers' && server === undefined) throw invalid;
       if (!owned && group === 'mcp_servers' && server === 'lucy') throw unmanaged;
       declare(scope, parts, 'key');
     }
     if (take(/^[ \t]*(?:#[^\r\n]*)?(?:\r?\n|$)/) === undefined) throw invalid;
-    if (!owned || comment) output += start.slice(0, start.length - rest.length);
+    if (header) scope.at = offset();
+    if (!entry && (!owned || comment)) output += start.slice(0, start.length - rest.length);
   }
-  for (const server of registrations) {
-    const env = server.get('env'), vars = env?.keys ?? env?.value;
-    if (env?.kind === 'array' || !(vars instanceof Map)) throw unmanaged;
-    checkOwner(vars.get('LUCY_MEMORY_TOKEN_SOURCE')?.value, vars.get('LUCY_MEMORY_TOKEN_ACCOUNT')?.value, account);
+  function refresh(keys, fields, header, at = keys?.at, prefix = '', separator = nl) {
+    let missing = '';
+    for (const [key, value] of Object.entries(fields)) {
+      const node = keys?.get(key), raw = JSON.stringify(value).replaceAll('\x7f', '\\u007F');
+      if (!node) missing += `${prefix}${key} = ${raw}${separator}`;
+      else if (node.kind !== 'key') throw invalid;
+      else edits.push([node.start, node.end, raw]);
+    }
+    if (!missing) return;
+    if (at === undefined) text += (text && !text.endsWith('\n') ? nl : '') + `[mcp_servers.lucy${header}]${nl}` + missing;
+    else edits.push([at, at, (at === text.length && !text.endsWith('\n') ? nl : '') + missing]);
   }
-  if (!entry) return output;
-  const nl = text.includes('\r\n') ? '\r\n' : '\n';
-  if (output && !output.endsWith('\n')) output += nl;
-  return output + [
-    '[mcp_servers.lucy]', `command = ${JSON.stringify(entry.command)}`, `args = ${JSON.stringify(entry.args)}`,
-    ...(platform === 'linux' ? ['env_vars = ["DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR"]'] : []),
-    '[mcp_servers.lucy.env]',
-    ...Object.entries(entry.env).map(([key, value]) => `${key} = ${JSON.stringify(value)}`), '',
-  ].join(nl).replaceAll('\x7f', '\\u007F');
+  for (const server of registrations.size ? registrations : [null]) {
+    const env = server?.get('env'), vars = env?.keys ?? env?.value;
+    if (server && (env?.kind === 'array' || !(vars instanceof Map))) throw unmanaged;
+    if (server) checkOwner(vars.get('LUCY_MEMORY_TOKEN_SOURCE')?.value, vars.get('LUCY_MEMORY_TOKEN_ACCOUNT')?.value, account);
+    if (!entry) continue;
+    const { env: values, ...fields } = entry;
+    if (platform === 'linux' && !server?.has('env_vars')) fields.env_vars = ['DBUS_SESSION_BUS_ADDRESS', 'XDG_RUNTIME_DIR'];
+    if (vars?.has('LUCY_MEMORY_ALLOW_INSECURE_LOOPBACK')) values.LUCY_MEMORY_ALLOW_INSECURE_LOOPBACK ??= 'false';
+    refresh(server, fields, '');
+    if (env?.value) refresh(vars, values, '.env', env.start + 1, '', ', ');
+    else if (env?.kind === 'dotted') refresh(vars, values, '.env', server.at, 'env.');
+    else refresh(vars, values, '.env');
+  }
+  for (const [start, end, raw] of edits.sort((a, b) => b[0] - a[0])) text = text.slice(0, start) + raw + text.slice(end);
+  return entry ? text : output;
 }

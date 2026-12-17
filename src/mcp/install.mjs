@@ -14,33 +14,25 @@ const usage = 'Usage: lucy-memory-mcp install --client <claude|cursor|codex> [--
   + '       lucy-memory-mcp uninstall --client <claude|cursor|codex>';
 
 async function readToken(stdin, stderr) {
-  const wasRaw = stdin.isRaw;
+  const { isTTY, isRaw } = stdin;
   let token = '';
   try {
-    if (stdin.isTTY) {
-      stdin.setRawMode(true);
-      stderr.write('Lucy API key (hidden): ');
-    }
+    if (isTTY) { stdin.setRawMode(true); stderr.write('Lucy API key (hidden): '); }
     for await (const chunk of stdin.iterator({ destroyOnReturn: false })) {
-      if (!stdin.isTTY) {
+      if (!isTTY) {
         if (token.length + chunk.length > 4096) throw new Error('Invalid input');
         token += chunk;
-        continue;
-      }
-      for (const ch of chunk.toString()) {
+      } else for (const ch of chunk.toString()) {
         if (ch === '\r' || ch === '\n') return token;
         if (ch === '\b' || ch === '\x7f') token = token.slice(0, -1);
         else if (/[!-~]/.test(ch) && token.length < 2000) token += ch;
         else throw new Error('Invalid input');
       }
     }
-    return stdin.isTTY ? token : /^[\r\n]*([!-~]{1,2000})[\r\n]*$/.exec(token)?.[1];
+    return isTTY ? token : /^[\r\n]*([!-~]{1,2000})[\r\n]*$/.exec(token)?.[1];
   } finally {
     stdin.pause();
-    if (stdin.isTTY) {
-      stdin.setRawMode(wasRaw);
-      stderr.write('\n');
-    }
+    if (isTTY) { stdin.setRawMode(isRaw); stderr.write('\n'); }
   }
 }
 
@@ -52,16 +44,14 @@ export async function runInstaller([action, ...args], {
   const interrupt = () => { interrupted = true; };
   function fail(message) { stderr.write(`${message}\n`); return 1; }
   try {
-    const install = action === 'install';
-    const string = { type: 'string', multiple: true };
+    const install = action === 'install', string = { type: 'string', multiple: true };
     const { values } = parseArgs({ args, options: { client: string, 'base-url': string } });
     const client = values.client?.[0], urls = values['base-url'] ?? [];
     if ((!install && action !== 'uninstall') || !['claude', 'cursor', 'codex'].includes(client)
         || values.client.length !== 1 || urls.length > (install ? 1 : 0)) throw new Error(usage);
     const baseUrl = urls[0] ?? 'https://www.trylucy.ai', url = new URL(baseUrl);
     if (!/^https?:\/\//i.test(baseUrl) || /[\s?#]/.test(baseUrl) || url.username || url.password) throw new Error(usage);
-    const allowInsecureLoopback = environment.LUCY_MEMORY_ALLOW_INSECURE_LOOPBACK === 'true';
-    const transport = createLucyHttpTransport({ baseUrl, fetchImpl, allowInsecureLoopback });
+    const transport = createLucyHttpTransport({ baseUrl, fetchImpl, allowInsecureLoopback: environment.LUCY_MEMORY_ALLOW_INSECURE_LOOPBACK === 'true' });
     const invalid = invalidRoot(environment, platform, client);
     if (invalid) return fail(`${invalid} must be an absolute path without NUL or line breaks.`);
     failure = 'Enter a non-empty API key on one line.';
@@ -73,10 +63,12 @@ export async function runInstaller([action, ...args], {
     if (client === 'claude') {
       const dir = environment.CLAUDE_CONFIG_DIR, legacy = resolve(dir || resolve(home, '.claude'), '.config.json');
       config = lstatSync(legacy, { throwIfNoEntry: false }) ? legacy : resolve(dir || home, '.claude.json');
-    } else if (client === 'codex') config = resolve(environment.CODEX_HOME || resolve(home, '.codex'), 'config.toml');
+    } else if (client === 'codex') {
+      const dir = environment.CODEX_HOME || resolve(home, '.codex');
+      config = resolve(lstatSync(dir, { throwIfNoEntry: false }) ? realpathSync.native(dir) : dir, 'config.toml');
+    }
     mkdirSync(dirname(config), { recursive: true, mode: 0o700 });
-    const path = resolve(realpathSync(dirname(config)), basename(config));
-    const lockPath = `${path}.lucy.lock`;
+    const path = resolve(realpathSync(dirname(config)), basename(config)), lockPath = `${path}.lucy.lock`;
     signals.on('SIGINT', interrupt).on('SIGTERM', interrupt);
     try {
       const fd = openSync(lockPath, 'wx', 0o600);
@@ -97,13 +89,11 @@ export async function runInstaller([action, ...args], {
     const stat = lstatSync(path, { throwIfNoEntry: false }), toml = client === 'codex';
     if (stat && !stat.isFile()) throw new Error(failure);
     if (stat && platform !== 'win32' && !(stat.mode & 0o222)) return fail('Client config is read-only.');
-    const raw = stat ? new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(readFileSync(path))
-      : toml ? '' : '{}\n';
+    const raw = stat ? new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(readFileSync(path)) : toml ? '' : '{}\n';
     const bom = raw.startsWith('\uFEFF') ? '\uFEFF' : '', text = raw.slice(bom.length);
     if (toml) failure = 'Invalid or unsupported TOML. Check syntax and use [mcp_servers.lucy] for Lucy.';
     const updated = toml ? editToml(text, entry, account, platform) : editJson(text, entry, account);
-    const store = { platform, home, environment, run };
-    const storeError = new McpLifecycleError('SECURE_STORE_ERROR').message;
+    const store = { platform, home, environment, run }, storeError = new McpLifecycleError('SECURE_STORE_ERROR').message;
     function verifyConfig() {
       failure = 'Unable to update client config. Check for changes or permission errors and retry.';
       if (lstatSync(path, { throwIfNoEntry: false })?.ctimeMs !== stat?.ctimeMs) throw new Error(failure);
