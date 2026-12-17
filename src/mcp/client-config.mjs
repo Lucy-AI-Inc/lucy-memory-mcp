@@ -70,13 +70,24 @@ export function editToml(text, entry, platform) {
     if (token) rest = rest.slice(token.length);
     return token;
   }
+  function basic(token) {
+    if (!token) throw invalid;
+    return token.replace(/\\(?:["\\bfnrt]|u[\da-fA-F]{4}|U[\da-fA-F]{8}|[ \t]*\r?\n)?/g, (escape) => {
+      if (escape === '\\') throw invalid;
+      if (escape.endsWith('\n')) return '';
+      if (escape.length === 2) return JSON.parse(`"${escape}"`);
+      const point = parseInt(escape.slice(2), 16);
+      if (point > 0x10ffff || (point >= 0xd800 && point <= 0xdfff)) throw invalid;
+      return String.fromCodePoint(point);
+    });
+  }
   function key() {
     const parts = [];
     do {
       take(/^[ \t]+/);
       const part = take(/^(?:[\w-]+|'[^'\r\n]*'|"(?:\\[^\r\n]|[^"\\\r\n])*")/);
       if (!part) throw invalid;
-      parts.push(part[0] === '"' ? JSON.parse(part) : part[0] === "'" ? part.slice(1, -1) : part);
+      parts.push(part[0] === '"' ? basic(part).slice(1, -1) : part[0] === "'" ? part.slice(1, -1) : part);
       take(/^[ \t]+/);
     } while (take(/^\./));
     return parts;
@@ -126,20 +137,17 @@ export function editToml(text, entry, platform) {
         take(/^[ \t]+/);
       } while (take(/^,/));
       if (!take(/^\}/)) throw invalid;
-    } else if (rest.startsWith('"""')) {
-      if (!take(/^"""(?:[^"\\]|\\[\s\S]|"(?!""))*"{3,5}/)) throw invalid;
+    } else if (rest.startsWith('"')) {
+      basic(take(rest.startsWith('"""') ? /^"""(?:[^"\\]|\\[\s\S]|"(?!""))*"{3,5}/ : /^"(?:\\[^\r\n]|[^"\\\r\n])*"/));
     } else if (rest.startsWith("'''")) {
       if (!take(/^'''[\s\S]*?'{3,5}/)) throw invalid;
-    } else if (!take(/^(?:"(?:\\(?:["\\bfnrt]|u[\da-fA-F]{4}|U[\da-fA-F]{8})|[^"\\\r\n])*"|'[^'\r\n]*')/)
+    } else if (!take(/^'[^'\r\n]*'/)
         && !take(/^(?:true|false|[+-]?(?:0|[1-9](?:_?\d)*)(?:\.\d+)?(?:[eE][+-]?\d+)?)/)) {
       throw invalid;
     }
   }
-  let output = '';
   const root = new Map();
-  let scope = root;
-  let table = [];
-  let owned = false;
+  let scope = root, table = [], owned = false, output = '';
   while (rest) {
     const start = rest;
     take(/^[ \t]+/);

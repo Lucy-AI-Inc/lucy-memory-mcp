@@ -15,8 +15,7 @@ function fixture(t, platform = 'linux') {
   const home = mkdtempSync(join(tmpdir(), 'lucy-install-'));
   t.after(() => rmSync(home, { recursive: true, force: true }));
   const environment = { APPDATA: join(home, 'app data') };
-  const calls = [];
-  const requests = [];
+  const calls = [], requests = [];
   const options = {
     home, environment, platform,
     run(file, args, input) {
@@ -44,10 +43,7 @@ function fixture(t, platform = 'linux') {
 for (const [platform, client] of [['linux', 'cursor'], ['darwin', 'claude'], ['win32', 'codex']]) {
   test(`${platform}: install, load and uninstall ${client} without disclosing the key`, async (t) => {
     const { home, calls, requests, options, cli } = fixture(t, platform);
-    const path = {
-      claude: join(home, '.claude.json'), cursor: join(home, '.cursor', 'mcp.json'),
-      codex: join(home, '.codex', 'config.toml'),
-    }[client];
+    const path = join(home, { claude: '.claude.json', cursor: '.cursor/mcp.json', codex: '.codex/config.toml' }[client]);
     const install = ['install', '--client', client];
     const uninstall = ['uninstall', '--client', client];
     assert.equal((await cli(uninstall)).code, 0);
@@ -115,6 +111,20 @@ for (const [platform, client] of [['linux', 'cursor'], ['darwin', 'claude'], ['w
   });
 }
 
+test('Linux verifies a silent clear failure before reporting success', { skip: process.platform !== 'linux' }, async (t) => {
+  const { home, options, cli } = fixture(t);
+  delete options.run;
+  const path = process.env.PATH;
+  t.after(() => { process.env.PATH = path; });
+  process.env.PATH = home;
+  for (const [lookup, expected] of [['exit 1', 0], [`echo ${key}`, 1], ['exit 2', 1]]) {
+    writeFileSync(join(home, 'secret-tool'), `#!/bin/sh\n[ "$1" = lookup ] || exit 1\n${lookup}\n`, { mode: 0o700 });
+    const { code, output } = await cli(['uninstall', '--client', 'cursor']);
+    assert.equal(code, expected);
+    if (expected) assert.match(output, /Cannot access the secure store/);
+  }
+});
+
 test('JSON edits preserve unrelated bytes, nested keys, large numbers and mode', async (t) => {
   const { home, cli } = fixture(t);
   const path = join(home, '.claude.json');
@@ -136,7 +146,7 @@ test('Codex honors CODEX_HOME and leaves unrelated tables and multiline values i
   options.environment.CODEX_HOME = join(home, 'custom');
   mkdirSync(options.environment.CODEX_HOME);
   const path = join(options.environment.CODEX_HOME, 'config.toml');
-  const start = 'model = "a"\r\nnote = """\r\n[mcp_servers.lucy]\r\n"""\r\n'
+  const start = 'model = "\\U0010FFFF"\r\nnote = """\\uD7FF\\\r\n  \\\\q\r\n[mcp_servers.lucy]\r\n"""\r\n'
     + `[mcp_servers]\r\nother = { args = ["keep"] }\r\n`;
   const other = '# keep\r\n[mcp_servers.lucy2]\r\ncommand = "keep"\r\n[[tools]]\r\nid = 3\r\n[[tools]]\r\nid = 4\r\n';
   const old = '[mcp_servers."lucy"] # old\r\nargs = [\r\n["old"]\r\n]\r\n'
@@ -174,6 +184,7 @@ test('Codex refuses unmanaged server keys and malformed TOML before touching con
     'mcp_servers.lucy.x = 1', '["mcp_servers"]\n"lu\\u0063y".x = 1', '[[mcp_servers]]',
     'model =', 'model = # missing', 'bad line', '[broken', 'x = [1,\n', 'x = "unterminated',
     '[mcp_servers.lucy]\ncommand =', 'x = """unterminated', 'x = 1 garbage', 'x = "bad\\q"',
+    'x = """bad\\q"""', 'x = "\\uD800"', 'x = """\\U0000DFFF"""', 'x = "\\U00110000"', '"\\uD800" = 1',
     'model = "a"\nmodel = "b"', '[a]\nx = 1\n"x" = 2', '[a]\n[b]\n[a]', '[a.b]\n["a".b]',
     '[[a]]\nx = 1\nx = 2', 'a = { x = 1, x = 2 }', 'a.b = 1\na."b" = 2',
   ]) {
@@ -225,7 +236,7 @@ test('a failed config write restores or clears the new key and never clears on u
   options.writeConfig = () => { throw new Error(key); };
   for (const previous of ['old-key', undefined]) {
     calls.length = 0;
-    options.run = (_, args, input) => { calls.push([args[0], input]); return previous; };
+    options.run = (_, [action], input) => { calls.push([action, input]); return action === 'lookup' ? previous : ''; };
     assert.equal((await cli(['install', '--client', 'claude'])).code, 1);
     assert.deepEqual(calls, [['lookup', undefined], ['store', key], [previous ? 'store' : 'clear', previous]]);
   }

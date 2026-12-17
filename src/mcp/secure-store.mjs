@@ -33,7 +33,12 @@ export async function secureStore(action, account, {
   if (platform === 'linux') {
     const attributes = ['service', service, 'account', account];
     const command = action === 'store' ? ['store', '--label=Lucy Memory MCP'] : [action];
-    return run('secret-tool', [...command, ...attributes], token);
+    const result = await run('secret-tool', [...command, ...attributes], token);
+    if (action !== 'clear' || result !== undefined) return result;
+    // A silent exit 1 can also mean the matching keyring was locked.
+    const remaining = await run('secret-tool', ['lookup', ...attributes]);
+    if (remaining !== undefined) throw new McpLifecycleError('SECURE_STORE_ERROR');
+    return;
   }
   if (platform === 'darwin') {
     const file = '/usr/bin/security';
