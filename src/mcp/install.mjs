@@ -84,8 +84,7 @@ export async function runInstaller([action, ...args], {
       if (error.code === 'EEXIST') failure = `Another install is running. If none is running, delete ${lockPath} and retry.`;
       throw error;
     }
-    const canonical = platform === 'win32' ? resolved.toLowerCase() : resolved;
-    const account = `${client}-${createHash('sha256').update(canonical).digest('hex').slice(0, 24)}`;
+    const account = `${client}-${createHash('sha256').update(resolved).digest('hex').slice(0, 24)}`;
     const env = { LUCY_MEMORY_TOKEN_SOURCE: 'keychain', LUCY_MEMORY_TOKEN_ACCOUNT: account,
       LUCY_MEMORY_PERMISSIONS: 'memory:read,memory:propose', LUCY_MEMORY_BASE_URL: baseUrl,
       ...(url.protocol === 'http:' && { LUCY_MEMORY_ALLOW_INSECURE_LOOPBACK: 'true' }) };

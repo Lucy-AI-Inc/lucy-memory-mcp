@@ -64,7 +64,10 @@ export function editJson(text, entry, account, platform) {
   if (lucy) {
     const env = root.mcpServers.lucy?.env, remove = ({ removeFrom, removeTo }) => text.slice(0, removeFrom) + text.slice(removeTo);
     const keys = Object.keys(env ?? {}).map((key) => [key, platform === 'win32' ? key.toUpperCase() : key]);
-    for (const [key, name] of keys) if (!Object.hasOwn(env, name)) env[name] = env[key];
+    for (const [key, name] of keys) {
+      if (!Object.hasOwn(env, name)) env[name] = env[key];
+      else if (env[name] !== env[key] && (name === 'LUCY_MEMORY_TOKEN_SOURCE' || name === 'LUCY_MEMORY_TOKEN_ACCOUNT')) throw unmanaged;
+    }
     checkOwner(env?.LUCY_MEMORY_TOKEN_SOURCE, env?.LUCY_MEMORY_TOKEN_ACCOUNT, account);
     if (!entry) return remove(lucy);
     const { env: vars, ...server } = entry, envAt = member(text, lucy.start, 'env').start;

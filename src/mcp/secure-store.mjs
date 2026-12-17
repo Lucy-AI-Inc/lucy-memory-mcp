@@ -41,9 +41,13 @@ export async function secureStore(action, account, { platform = process.platform
   if (!validAccount(account)) throw new McpLifecycleError('SECURE_STORE_ERROR');
   if (platform === 'linux') {
     const attributes = ['service', service, 'account', account];
-    const command = action === 'store' ? ['store', '--label=Lucy Memory MCP'] : [action];
-    const result = await run('secret-tool', [...command, ...attributes], token);
-    if (action === 'store' || (action === 'lookup' && result !== undefined)) return result;
+    if (action === 'store') {
+      await run('secret-tool', ['store', '--label=Lucy Memory MCP', ...attributes], token);
+      if (await run('secret-tool', ['lookup', ...attributes]) !== token) throw new McpLifecycleError('SECURE_STORE_ERROR');
+      return;
+    }
+    const result = await run('secret-tool', [action, ...attributes]);
+    if (action === 'lookup' && result !== undefined) return result;
     // Unlike lookup, search includes locked matches without requesting an unlock.
     if (await run('secret-tool', ['search', '--all', ...attributes]) !== '') throw new McpLifecycleError('SECURE_STORE_ERROR');
     return;
