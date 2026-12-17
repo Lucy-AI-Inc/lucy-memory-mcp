@@ -23,8 +23,9 @@ function runHelper(file, args, input) {
   return new Promise((resolve, reject) => {
     const child = childProcess.execFile(file, args, { env, windowsHide: true, timeout: 60_000, killSignal: 'SIGKILL' }, (error, stdout, stderr) => {
       if (error) {
+        // Both commands report errSecItemNotFound with this fixed operation name and a localized message.
         if (file === security && error.code === 44 && ['find-generic-password', 'delete-generic-password'].includes(args[0])
-            && stderr?.includes('could not be found in the keychain')) return resolve();
+            && !stdout && /^security: SecKeychainSearchCopyNext: \S[^\r\n]*\r?\n?$/.test(stderr)) return resolve();
         if (file === 'secret-tool' && ['lookup', 'clear'].includes(args[0]) && error.code === 1 && !stderr) return resolve();
         return reject(new McpLifecycleError('SECURE_STORE_ERROR'));
       }

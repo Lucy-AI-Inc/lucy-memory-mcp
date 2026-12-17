@@ -7,7 +7,16 @@ export const validAccount = (id) => typeof id === 'string' && /^(?:claude|cursor
 export const unmanaged = new Error('The lucy server is not managed by this installer. Rename it before retrying.');
 export const mismatch = new Error('Account belongs to another profile. Remove the lucy entry manually and delete its recorded credential.');
 export const baseUrlMismatch = new Error('To change the base URL, run uninstall for this client first.');
+export const invalidPermissions = new Error('Check LUCY_MEMORY_PERMISSIONS in the client config before reinstalling.');
 const conflicts = ['LUCY_MEMORY_TOKEN', 'LUCY_MEMORY_TRANSPORT_MODULE'];
+const PUBLIC_PERMISSIONS = new Set(['memory:read', 'memory:propose']);
+
+export function parsePermissions(value) {
+  if (typeof value !== 'string') return;
+  const permissions = value.split(',').map((item) => item.trim()).filter(Boolean);
+  if (permissions.length && new Set(permissions).size === permissions.length
+      && permissions.every((permission) => PUBLIC_PERMISSIONS.has(permission))) return permissions;
+}
 
 function checkOwner(source, recorded, account) {
   if (source !== 'keychain' || !validAccount(recorded)) throw unmanaged;
@@ -61,8 +70,11 @@ export function editJson(text, entry, account, platform) {
     const { env: vars, ...server } = entry, envAt = member(text, lucy.start, 'env').start;
     const requested = normalizeBaseUrl(vars.LUCY_MEMORY_BASE_URL, true);
     if (env.LUCY_MEMORY_BASE_URL === undefined) throw baseUrlMismatch;
+    if (!parsePermissions(env.LUCY_MEMORY_PERMISSIONS)) throw invalidPermissions;
+    vars.LUCY_MEMORY_PERMISSIONS = env.LUCY_MEMORY_PERMISSIONS;
     if (env.LUCY_MEMORY_ALLOW_INSECURE_LOOPBACK !== undefined) vars.LUCY_MEMORY_ALLOW_INSECURE_LOOPBACK ??= 'false';
     for (const [key, name] of keys) {
+      if (name === 'LUCY_MEMORY_PERMISSIONS' && env[key] !== vars[name]) throw invalidPermissions;
       if (name === 'LUCY_MEMORY_BASE_URL') {
         let previous;
         try { previous = normalizeBaseUrl(env[key], true); } catch { throw baseUrlMismatch; }

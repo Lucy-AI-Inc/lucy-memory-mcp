@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { AgentMemoryClient } from '../client/client.mjs';
 import { createLucyHttpTransport } from '../client/http-transport.mjs';
-import { baseUrlMismatch, editJson, mismatch, unmanaged, writeAtomic } from './client-config.mjs';
+import { baseUrlMismatch, editJson, invalidPermissions, mismatch, unmanaged, writeAtomic } from './client-config.mjs';
 import { McpLifecycleError } from './lifecycle.mjs';
 import { invalidRoot, secureStore } from './secure-store.mjs';
 
@@ -125,7 +125,7 @@ export async function runInstaller([action, ...args], {
     memory = new AgentMemoryClient({ transport, token, permissions: ['memory:read'] });
   } catch (error) {
     // Parser, helper and transport errors may contain private input.
-    return fail([unmanaged, mismatch, baseUrlMismatch].includes(error) ? error.message : failure);
+    return fail([unmanaged, mismatch, baseUrlMismatch, invalidPermissions].includes(error) ? error.message : failure);
   } finally {
     try { if (lock) unlinkSync(lock); }
     catch { return fail(`Unable to remove install lock. Delete ${lock} before retrying.`); }
