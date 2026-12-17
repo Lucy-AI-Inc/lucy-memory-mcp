@@ -2,6 +2,7 @@ import { isAbsolute } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createLucyHttpTransport } from '../client/http-transport.mjs';
 import { McpLifecycleError, runLifecycleStage } from './lifecycle.mjs';
+import { secureStore } from './secure-store.mjs';
 
 const PUBLIC_PERMISSIONS = new Set(['memory:read', 'memory:propose']);
 const configurationError = () => new McpLifecycleError('CONFIGURATION_ERROR');
@@ -55,6 +56,15 @@ export function loadLucyMemoryMcpConfig(environment = process.env) {
     ...(admissionModule === undefined ? {} : { admissionModule }),
     ...(hasBase ? { baseUrl } : { transportModule }),
   });
+}
+
+export async function loadStdioConfig(environment, options) {
+  if (environment.LUCY_MEMORY_TOKEN === undefined && environment.LUCY_MEMORY_TOKEN_SOURCE === 'keychain') {
+    const token = await runLifecycleStage('SECURE_STORE_ERROR', () =>
+      secureStore('lookup', environment.LUCY_MEMORY_CLIENT, { ...options, environment }));
+    environment = { ...environment, LUCY_MEMORY_TOKEN: token };
+  }
+  return runLifecycleStage('CONFIGURATION_ERROR', () => loadLucyMemoryMcpConfig(environment));
 }
 
 export async function loadAgentMemoryTransport(moduleSpecifier) {

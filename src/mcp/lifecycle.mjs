@@ -1,5 +1,6 @@
 const SAFE_MESSAGES = Object.freeze({
   CONFIGURATION_ERROR: 'Lucy Memory MCP configuration is invalid.',
+  SECURE_STORE_ERROR: 'Cannot access the secure store. Set LUCY_MEMORY_TOKEN in the host environment and configure stdio manually.',
   TRANSPORT_LOAD_ERROR: 'Lucy Memory MCP transport could not be loaded.',
   ADMISSION_LOAD_ERROR: 'Lucy Memory MCP admission control could not be loaded.',
   STARTUP_ERROR: 'Lucy Memory MCP could not start.',
