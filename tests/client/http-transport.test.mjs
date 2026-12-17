@@ -30,7 +30,7 @@ function canonicalRecallBody() {
     schema_version: 'canonical-recall-1', request_id: 'req_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', as_of: now,
     consistency: 'canonical_active', scope: USER, results: [{
       record_id: 'memory-record-a', key: 'profile.name', kind: 'fact', scope: USER, content: 'Ada', status: 'active', persisted: true,
-      approval_status: 'controller_approved',
+      approval_status: 'controller_approved', version: null,
       provenance: { type: 'lucy_canonical', record_id: 'memory-record-a', proposal_id: null, canonical_payload_hash: null, written_at: now },
     }], notices: [],
   };

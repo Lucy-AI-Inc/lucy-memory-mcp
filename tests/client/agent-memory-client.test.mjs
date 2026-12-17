@@ -18,7 +18,7 @@ const canonicalRecall = (scope = USER) => ({
   schema_version: 'canonical-recall-1', request_id: 'req_test', as_of: '2026-08-14T00:00:00.000Z',
   consistency: 'canonical_active', scope, results: [{
     record_id: 'memory-record-test', key: 'profile.name', kind: 'fact', scope, content: 'Ada', status: 'active', persisted: true,
-    approval_status: 'controller_approved',
+    approval_status: 'controller_approved', version: null,
     provenance: { type: 'lucy_canonical', record_id: 'memory-record-test', proposal_id: null, canonical_payload_hash: null, written_at: '2026-08-14T00:00:00.000Z' },
   }], notices: [],
 });
@@ -79,12 +79,21 @@ test('canonical recall uses its strict projection operation and rejects structur
   await assert.rejects(makeClient(async () => reply({ ...canonicalRecall(), results: [{ ...canonicalRecall().results[0], provenance: { ...canonicalRecall().results[0].provenance, record_id: 'other' } }] })).recallCanonical(request), MalformedResponseError);
 });
 
-test('canonical recall preserves optional public identity and null or positive versions', async () => {
+test('canonical recall schema requires a nullable version and allows an optional memory_id', () => {
   const body = canonicalRecall();
-  const request = requestJson({ scope: USER, query: 'Ada' });
-  const client = makeClient(capture(body).transport);
+  const request = { scope: USER, query: 'Ada' };
+  delete body.results[0].version;
+  assert.throws(() => api.validateCanonicalRecallResponse(body, request), MalformedResponseError);
   body.results[0].version = null;
-  assert.equal((await client.recallCanonical(request)).results[0].version, null);
+  assert.equal(api.validateCanonicalRecallResponse(body, request).results[0].version, null);
+  body.results[0].memory_id = 'mem_123';
+  assert.equal(api.validateCanonicalRecallResponse(body, { ...request, include_identity: true }).results[0].memory_id, 'mem_123');
+});
+
+test('canonical recall validates public identity and positive versions', async () => {
+  const body = canonicalRecall();
+  const request = requestJson({ scope: USER, query: 'Ada', include_identity: true });
+  const client = makeClient(capture(body).transport);
   body.results[0].memory_id = 'mem_123';
   body.results[0].version = 3;
   assert.deepEqual((await client.recallCanonical(request)).results[0], { ...canonicalRecall().results[0], memory_id: 'mem_123', version: 3 });
