@@ -54,8 +54,8 @@ export async function secureStore(action, account, { platform = process.platform
   } else if (platform === 'darwin') {
     const attributes = ['-s', service, '-a', account];
     if (action === 'clear') {
-      await run(security, ['delete-generic-password', ...attributes]);
-      if (await run(security, ['find-generic-password', ...attributes]) !== undefined) throw new McpLifecycleError('SECURE_STORE_ERROR');
+      if (await run(security, ['delete-generic-password', ...attributes]) === undefined
+          || await run(security, ['find-generic-password', ...attributes]) !== undefined) throw new McpLifecycleError('SECURE_STORE_ERROR');
       return;
     }
     const lookup = ['find-generic-password', '-w', ...attributes];
@@ -79,7 +79,9 @@ export async function secureStore(action, account, { platform = process.platform
       const encrypt = "$ErrorActionPreference='Stop'; ConvertTo-SecureString -String ([Console]::In.ReadToEnd()) -AsPlainText -Force | ConvertFrom-SecureString";
       const encrypted = await run(file, [...args, encrypt], token);
       if (!/^01000000[0-9a-f]+$/i.test(encrypted)) throw new McpLifecycleError('SECURE_STORE_ERROR');
-      return writeAtomic(path, encrypted);
+      writeAtomic(path, encrypted);
+      if (await secureStore('lookup', account, { platform, environment, home, run }) !== token) throw new McpLifecycleError('SECURE_STORE_ERROR');
+      return;
     }
     const decrypt = "$ErrorActionPreference='Stop'; $s=ConvertTo-SecureString -String ([Console]::In.ReadToEnd()); [Net.NetworkCredential]::new('', $s).Password";
     let encrypted;

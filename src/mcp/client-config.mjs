@@ -18,11 +18,6 @@ export function parsePermissions(value) {
       && permissions.every((permission) => PUBLIC_PERMISSIONS.has(permission))) return permissions;
 }
 
-function checkOwner(source, recorded, account) {
-  if (source !== 'keychain' || !validAccount(recorded)) throw unmanaged;
-  if (recorded !== account) throw mismatch;
-}
-
 export function writeAtomic(path, text, mode = 0o600) {
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
   const temp = `${path}.${randomUUID()}.tmp`;
@@ -63,15 +58,20 @@ export function editJson(text, entry, account, platform) {
   const lucy = servers && member(text, servers.start, 'lucy');
   if (lucy) {
     const env = root.mcpServers.lucy?.env, remove = ({ removeFrom, removeTo }) => text.slice(0, removeFrom) + text.slice(removeTo);
-    const keys = Object.keys(env ?? {}).map((key) => [key, platform === 'win32' ? key.toUpperCase() : key]);
+    if (!env) throw unmanaged;
+    const envAt = member(text, lucy.start, 'env').start;
+    const keys = Object.keys(env).map((key) => [key, platform === 'win32' ? key.toUpperCase() : key]);
     for (const [key, name] of keys) {
       if (!Object.hasOwn(env, name)) env[name] = env[key];
-      else if (env[name] !== env[key] && (name === 'LUCY_MEMORY_TOKEN_SOURCE' || name === 'LUCY_MEMORY_TOKEN_ACCOUNT')) throw unmanaged;
+      if (name === 'LUCY_MEMORY_TOKEN_SOURCE' || name === 'LUCY_MEMORY_TOKEN_ACCOUNT') {
+        member(text, envAt, key);
+        if (env[name] !== env[key]) throw unmanaged;
+      }
     }
-    checkOwner(env?.LUCY_MEMORY_TOKEN_SOURCE, env?.LUCY_MEMORY_TOKEN_ACCOUNT, account);
+    if (env.LUCY_MEMORY_TOKEN_SOURCE !== 'keychain' || !validAccount(env.LUCY_MEMORY_TOKEN_ACCOUNT)) throw unmanaged;
+    if (env.LUCY_MEMORY_TOKEN_ACCOUNT !== account) throw mismatch;
     if (!entry) return remove(lucy);
-    const { env: vars, ...server } = entry, envAt = member(text, lucy.start, 'env').start;
-    const requested = normalizeBaseUrl(vars.LUCY_MEMORY_BASE_URL, true);
+    const { env: vars, ...server } = entry, requested = normalizeBaseUrl(vars.LUCY_MEMORY_BASE_URL, true);
     if (env.LUCY_MEMORY_BASE_URL === undefined) throw baseUrlMismatch;
     if (!parsePermissions(env.LUCY_MEMORY_PERMISSIONS)) throw invalidPermissions;
     vars.LUCY_MEMORY_PERMISSIONS = env.LUCY_MEMORY_PERMISSIONS;

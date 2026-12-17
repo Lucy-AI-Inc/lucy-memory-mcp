@@ -64,7 +64,7 @@ for (const [platform, client] of [['linux', 'cursor'], ['darwin', 'claude'], ['w
       assert.equal(request.headers.authorization, `Bearer ${key}`);
     }
     assert.equal((await loadStdioConfig({ ...options.environment, ...env }, options)).token, key);
-    const store = calls.at(windows ? -2 : -3), lookup = calls.at(-1);
+    const store = calls.at(-3), lookup = calls.at(-1);
     const file = join(options.environment.APPDATA, 'lucy-memory-mcp', `${account}.dpapi`);
     if (platform === 'darwin') {
       assert.deepEqual([store.args, lookup.args[0]], [['-i'], 'find-generic-password']);
@@ -84,6 +84,11 @@ for (const [platform, client] of [['linux', 'cursor'], ['darwin', 'claude'], ['w
     assert.deepEqual([await cli(uninstall), read(path), windows ? existsSync(file) : calls[count].args.at(-1)], ['', after, windows ? false : account]);
     const argv = JSON.stringify(calls.map(({ file, args }) => [file, args]));
     assert.ok(!argv.includes(key) && !argv.includes(Buffer.from(key).toString('hex')));
+    if (windows) {
+      options.run = (_, args, input) => input === key ? ciphertext : 'wrong-key';
+      assert.match(await cli(install, 1), /Cannot access the secure store/);
+      assert.deepEqual([existsSync(file), read(path), requests.length], [false, after, 2]);
+    }
   });
 }
 for (const platform of ['win32', 'linux']) test(`${platform}: reinstall refuses a different base URL before store access`, async (t) => {
@@ -91,8 +96,7 @@ for (const platform of ['win32', 'linux']) test(`${platform}: reinstall refuses 
   await cli([...args, '--base-url', 'https://example.org/old']);
   const original = read(json);
   calls.length = requests.length = 0;
-  const output = await cli([...args, '--base-url', 'https://example.org/new'], 1, Readable.from(['new-key']));
-  assert.match(output, /base URL.*uninstall/i);
+  assert.match(await cli([...args, '--base-url', 'https://example.org/new'], 1, Readable.from(['new-key'])), /base URL.*uninstall/i);
   assert.deepEqual([read(json), calls, requests], [original, [], []]);
   if (platform === 'win32') {
     const config = JSON.parse(original);
@@ -103,35 +107,33 @@ for (const platform of ['win32', 'linux']) test(`${platform}: reinstall refuses 
     assert.deepEqual([read(json), calls, requests], [duplicate, [], []]);
   }
 });
-test('Windows refuses conflicting ownership aliases in either order before store access', async (t) => {
+test('Windows refuses duplicate env and ownership fields or conflicting aliases in either order before store access', async (t) => {
   const { cli, json, calls } = fixture(t, 'win32');
   await cli(['install', '--client', 'claude']);
-  const { env } = JSON.parse(read(json)).mcpServers.lucy;
+  const valid = read(json), { env } = JSON.parse(valid).mcpServers.lucy;
+  const cases = ['env', ...Object.keys(markers)].map((field) => [valid.replace(`"${field}":`, `"${field}":{},"${field}":`), /config/]);
   calls.length = 0;
   for (const [name, other] of [['LUCY_MEMORY_TOKEN_ACCOUNT', account], ['LUCY_MEMORY_TOKEN_SOURCE', 'other']]) {
     const { [name]: value, ...rest } = env;
     const aliases = [[name.toLowerCase(), value], [name.replace('LUCY', 'Lucy'), other]];
-    for (const order of [aliases, aliases.toReversed()]) {
-      const text = JSON.stringify({ mcpServers: { lucy: { env: { ...rest, ...Object.fromEntries(order) } } } });
-      writeFileSync(json, text);
-      for (const action of ['install', 'uninstall']) {
-        assert.match(await cli([action, '--client', 'claude'], 1), /not managed/);
-        assert.deepEqual([read(json), calls], [text, []]);
-      }
-    }
+    for (const order of [aliases, aliases.toReversed()])
+      cases.push([JSON.stringify({ mcpServers: { lucy: { env: { ...rest, ...Object.fromEntries(order) } } } }), /not managed/]);
+  }
+  for (const [text, message] of cases) for (const action of ['install', 'uninstall']) {
+    writeFileSync(json, text);
+    assert.match(await cli([action, '--client', 'claude'], 1), message);
+    assert.deepEqual([read(json), calls], [text, []]);
   }
 });
 for (const platform of ['win32', 'linux']) test(`${platform}: reinstall matches conflicting env keys by platform`, async (t) => {
   const { cli, json } = fixture(t, platform), args = ['install', '--client', 'claude'];
   await cli(args);
   const config = JSON.parse(read(json)), env = config.mcpServers.lucy.env;
-  const mixed = { lucy_memory_token: 'old', Lucy_Memory_Transport_Module: 'old', lucy_memory_token_account: 'old',
+  const mixed = { lucy_memory_token: 'old', Lucy_Memory_Transport_Module: 'old',
+    lucy_memory_token_account: platform === 'win32' ? env.LUCY_MEMORY_TOKEN_ACCOUNT : 'old',
+    lucy_memory_token_source: platform === 'win32' ? env.LUCY_MEMORY_TOKEN_SOURCE : 'old',
     lucy_memory_base_url: platform === 'win32' ? 'https://WWW.trylucy.ai:443/' : 'https://example.org',
-    lucy_memory_token_source: 'old', lucy_memory_permissions: 'memory:read', lucy_memory_allow_insecure_loopback: 'true' };
-  if (platform === 'win32') {
-    mixed.lucy_memory_token_account = env.LUCY_MEMORY_TOKEN_ACCOUNT;
-    mixed.lucy_memory_token_source = env.LUCY_MEMORY_TOKEN_SOURCE;
-  }
+    lucy_memory_permissions: 'memory:read', lucy_memory_allow_insecure_loopback: 'true' };
   env.LUCY_MEMORY_ALLOW_INSECURE_LOOPBACK = 'false';
   const expected = { ...env, EXTRA: 'keep', ...(platform === 'linux' && mixed) };
   Object.assign(env, mixed, { EXTRA: 'keep', LUCY_MEMORY_TOKEN: 'old', LUCY_MEMORY_TRANSPORT_MODULE: 'old' });
@@ -161,12 +163,13 @@ for (const platform of ['win32', 'linux']) test(`${platform}: reinstall preserve
     assert.deepEqual([read(json), calls], [invalid, []]);
   }
 });
-for (const action of ['lookup', 'clear']) test(`macOS ${action}: exit 44 requires a missing item diagnostic`, async (t) => {
+for (const action of ['lookup', 'clear']) test(`macOS ${action}: exit 44 can indicate a missing item but never confirms deletion`, async (t) => {
   const missing = 'security: SecKeychainSearchCopyNext: El elemento no se encuentra en el llavero.\n';
   let stderr = missing, code = 44;
   t.mock.method(childProcess, 'execFile', (_, args, options, done) =>
     ({ stdin: new PassThrough().on('finish', () => done({ code }, '', stderr)) }));
-  assert.equal(await secureStore(action, account, { platform: 'darwin' }), undefined);
+  if (action === 'lookup') assert.equal(await secureStore(action, account, { platform: 'darwin' }), undefined);
+  else await assert.rejects(secureStore(action, account, { platform: 'darwin' }), { code: 'SECURE_STORE_ERROR' });
   for ([code, stderr] of [[44, ''], [44, 'security: search failed'], [44, `security: search failed\n${missing}`], [1, missing]])
     await assert.rejects(secureStore(action, account, { platform: 'darwin' }), { code: 'SECURE_STORE_ERROR' });
 });
@@ -193,17 +196,14 @@ test('macOS: a false miss cannot replace or roll back an existing key', async (t
 });
 test('macOS: verify writes, rollback and uninstall even when the helper reports success or absence', async (t) => {
   const { options, cli, json, requests } = fixture(t, 'darwin'), install = ['install', '--client', 'claude'];
-  let stored;
-  options.run = (_, [action]) => action === 'find-generic-password' ? stored : undefined;
+  const run = options.run;
+  options.run = () => undefined;
   assert.match(await cli(install, 1), /secure store/);
   assert.deepEqual([existsSync(json), requests], [false, []]);
-  options.run = (_, [action]) => {
-    if (action === '-i') stored = key;
-    if (action === 'find-generic-password') return stored;
-  };
+  options.run = (file, args, input) => args[0] === 'delete-generic-password' ? '' : run(file, args, input);
   options.writeConfig = () => { throw new Error(key); };
   assert.match(await cli(install, 1), /Could not restore/);
-  assert.match(await cli(['uninstall', '--client', 'claude'], 1), /Rerun uninstall/);
+  assert.match(await cli(['uninstall', '--client', 'claude'], 1), /Rerun uninstall.*Keychain Access/);
 });
 test('Linux limits helper environment and runtime and checks for locked items after removal', { skip: process.platform !== 'linux' }, async (t) => {
   const { home, options, cli } = fixture(t), env = process.env, exec = t.mock.method(childProcess, 'execFile');

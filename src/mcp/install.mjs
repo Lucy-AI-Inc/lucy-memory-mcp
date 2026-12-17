@@ -120,7 +120,8 @@ export async function runInstaller([action, ...args], {
       throw error;
     }
     if (!install) {
-      failure = 'Cannot access the secure store. Rerun uninstall to remove the stored key.';
+      failure = platform === 'darwin' ? `Cannot confirm key removal. Rerun uninstall or check lucy-memory-mcp (${account}) in Keychain Access.`
+        : 'Cannot access the secure store. Rerun uninstall to remove the stored key.';
       await secureStore('clear', account, store);
       return 0;
     }
