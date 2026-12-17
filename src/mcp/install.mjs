@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { closeSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, unlinkSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, dirname, resolve } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { AgentMemoryClient } from '../client/client.mjs';
@@ -10,8 +10,7 @@ import { editJson, editToml, mismatch, unmanaged, writeAtomic } from './client-c
 import { McpLifecycleError } from './lifecycle.mjs';
 import { invalidRoot, secureStore } from './secure-store.mjs';
 
-const usage = 'Usage: lucy-memory-mcp install --client <claude|cursor|codex> [--base-url <https URL>]\n'
-  + '       lucy-memory-mcp uninstall --client <claude|cursor|codex>';
+const usage = 'Usage: lucy-memory-mcp install --client <claude|cursor|codex> [--base-url <https URL>]\n       lucy-memory-mcp uninstall --client <claude|cursor|codex>';
 
 async function readToken(stdin, stderr) {
   const { isTTY, isRaw } = stdin;
@@ -52,23 +51,25 @@ export async function runInstaller([action, ...args], {
     const baseUrl = urls[0] ?? 'https://www.trylucy.ai', url = new URL(baseUrl);
     if (!/^https?:\/\//i.test(baseUrl) || /[\s?#]/.test(baseUrl) || url.username || url.password) throw new Error(usage);
     const transport = createLucyHttpTransport({ baseUrl, fetchImpl, allowInsecureLoopback: environment.LUCY_MEMORY_ALLOW_INSECURE_LOOPBACK === 'true' });
-    const invalid = invalidRoot(environment, platform, client);
+    const invalid = invalidRoot(environment, platform, client, home);
     if (invalid) return fail(`${invalid} must be an absolute path without NUL or line breaks.`);
     failure = 'Enter a non-empty API key on one line.';
     const token = install && await readToken(stdin, stderr);
     if (install && !token) throw new Error(failure);
     if (urls.length && baseUrl.includes(token)) return fail('Do not include the API key in the base URL.');
     failure = 'Cannot read client config. Check file format and permissions.';
-    let config = resolve(home, '.cursor', 'mcp.json');
-    if (client === 'claude') {
-      const dir = environment.CLAUDE_CONFIG_DIR, legacy = resolve(dir || resolve(home, '.claude'), '.config.json');
-      config = lstatSync(legacy, { throwIfNoEntry: false }) ? legacy : resolve(dir || home, '.claude.json');
-    } else if (client === 'codex') {
-      const dir = environment.CODEX_HOME || resolve(home, '.codex');
-      config = resolve(lstatSync(dir, { throwIfNoEntry: false }) ? realpathSync.native(dir) : dir, 'config.toml');
+    const toml = client === 'codex', custom = toml ? environment.CODEX_HOME : client === 'claude' && environment.CLAUDE_CONFIG_DIR;
+    // Let the filesystem traverse symlinks before normalizing any parent segments.
+    let dir = custom || home, missing = [];
+    for (; !lstatSync(dir, { throwIfNoEntry: false }); dir = dirname(dir)) {
+      if (dirname(dir) === dir || basename(dir) === '..') throw new Error(failure);
+      missing.unshift(basename(dir));
     }
+    const root = join(realpathSync.native(dir), ...missing), legacy = join(root, custom ? '' : '.claude', '.config.json');
+    const config = toml ? join(root, custom ? '' : '.codex', 'config.toml') : client === 'cursor' ? join(root, '.cursor', 'mcp.json')
+      : lstatSync(legacy, { throwIfNoEntry: false }) ? legacy : join(root, '.claude.json');
     mkdirSync(dirname(config), { recursive: true, mode: 0o700 });
-    const path = resolve(realpathSync(dirname(config)), basename(config)), lockPath = `${path}.lucy.lock`;
+    const path = join(realpathSync.native(dirname(config)), basename(config)), lockPath = `${path}.lucy.lock`;
     signals.on('SIGINT', interrupt).on('SIGTERM', interrupt);
     try {
       const fd = openSync(lockPath, 'wx', 0o600);
@@ -80,13 +81,11 @@ export async function runInstaller([action, ...args], {
     }
     const canonical = platform === 'win32' ? path.toLowerCase() : path;
     const account = `${client}-${createHash('sha256').update(canonical).digest('hex').slice(0, 24)}`;
-    const env = {
-      LUCY_MEMORY_TOKEN_SOURCE: 'keychain', LUCY_MEMORY_TOKEN_ACCOUNT: account,
+    const env = { LUCY_MEMORY_TOKEN_SOURCE: 'keychain', LUCY_MEMORY_TOKEN_ACCOUNT: account,
       LUCY_MEMORY_PERMISSIONS: 'memory:read,memory:propose', LUCY_MEMORY_BASE_URL: baseUrl,
-      ...(url.protocol === 'http:' && { LUCY_MEMORY_ALLOW_INSECURE_LOOPBACK: 'true' }),
-    };
+      ...(url.protocol === 'http:' && { LUCY_MEMORY_ALLOW_INSECURE_LOOPBACK: 'true' }) };
     const entry = install && { command: process.execPath, args: [fileURLToPath(new URL('./bin.mjs', import.meta.url))], env };
-    const stat = lstatSync(path, { throwIfNoEntry: false }), toml = client === 'codex';
+    const stat = lstatSync(path, { throwIfNoEntry: false });
     if (stat && !stat.isFile()) throw new Error(failure);
     if (stat && platform !== 'win32' && !(stat.mode & 0o222)) return fail('Client config is read-only.');
     const raw = stat ? new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(readFileSync(path)) : toml ? '' : '{}\n';
@@ -133,7 +132,5 @@ export async function runInstaller([action, ...args], {
     await memory.recall(JSON.stringify({ query: 'connection check', scope: { kind: 'user' }, limit: 1 }));
     stderr.write('Recall: passed.\n');
     return 0;
-  } catch {
-    return fail('Recall: failed. Installation kept; check your key and URL, then rerun install to retry.');
-  }
+  } catch { return fail('Recall: failed. Installation kept; check your key and URL, then rerun install to retry.'); }
 }

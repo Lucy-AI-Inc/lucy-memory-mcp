@@ -7,17 +7,20 @@ import { McpLifecycleError } from './lifecycle.mjs';
 
 const service = 'lucy-memory-mcp', security = '/usr/bin/security';
 
-export function invalidRoot(environment, platform, client) {
+export function invalidRoot(environment, platform, client, home) {
   const names = platform === 'win32' ? ['APPDATA', 'SystemRoot'] : [];
   if (client === 'claude') names.push('CLAUDE_CONFIG_DIR');
   if (client === 'codex') names.push('CODEX_HOME');
   // Only drive-absolute and UNC roots are longer than "C:" on Windows.
-  const absolute = platform === 'win32' ? (path) => win32.parse(path).root.length > 2 : isAbsolute;
-  return names.find((name) => environment[name] && (!absolute(environment[name]) || /[\r\n\0]/.test(environment[name])));
+  const invalid = (path) => /[\r\n\0]/.test(path) || (platform === 'win32' ? win32.parse(path).root.length <= 2 : !isAbsolute(path));
+  if (home !== undefined && invalid(home)) return 'Home';
+  return names.find((name) => environment[name] && invalid(environment[name]));
 }
 
 function runHelper(file, args, input) {
-  const { LUCY_MEMORY_TOKEN, ...env } = process.env;
+  const names = process.platform === 'win32' ? ['SystemRoot', 'APPDATA', 'LOCALAPPDATA', 'USERPROFILE', 'TEMP', 'TMP', 'ComSpec', 'PATHEXT']
+    : ['PATH', 'HOME', 'USER', 'LANG', 'DBUS_SESSION_BUS_ADDRESS', 'XDG_RUNTIME_DIR', 'DISPLAY', 'XAUTHORITY'];
+  const env = Object.fromEntries(names.map((name) => [name, process.env[name]]));
   return new Promise((resolve, reject) => {
     const child = childProcess.execFile(file, args, { env, windowsHide: true, timeout: 60_000, killSignal: 'SIGKILL' }, (error, stdout, stderr) => {
       if (error) {
@@ -43,8 +46,7 @@ export async function secureStore(action, account, { platform = process.platform
     // Unlike lookup, search includes locked matches without requesting an unlock.
     if (await run('secret-tool', ['search', '--all', ...attributes]) !== '') throw new McpLifecycleError('SECURE_STORE_ERROR');
     return;
-  }
-  if (platform === 'darwin') {
+  } else if (platform === 'darwin') {
     if (action === 'store') {
       // Interactive mode keeps the password out of argv; -X accepts only hex data.
       const input = `add-generic-password -U -s ${service} -a ${account} -X ${Buffer.from(token).toString('hex')}\n`;
@@ -53,9 +55,8 @@ export async function secureStore(action, account, { platform = process.platform
     }
     const command = action === 'clear' ? ['delete-generic-password'] : ['find-generic-password', '-w'];
     return run(security, [...command, '-s', service, '-a', account]);
-  }
-  if (platform === 'win32') {
-    if (invalidRoot(environment, platform)) throw new McpLifecycleError('INVALID_STORE_PATH');
+  } else if (platform === 'win32') {
+    if (invalidRoot(environment, platform, undefined, home)) throw new McpLifecycleError('INVALID_STORE_PATH');
     const path = join(environment.APPDATA || join(home, 'AppData', 'Roaming'), service, `${account}.dpapi`);
     if (action === 'clear') return rmSync(path, { force: true });
     const file = join(environment.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');

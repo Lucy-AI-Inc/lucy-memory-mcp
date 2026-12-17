@@ -20,9 +20,7 @@ export function writeAtomic(path, text, mode = 0o600) {
     writeFileSync(temp, text, { flag: 'wx', mode: 0o600 });
     chmodSync(temp, mode);
     renameSync(temp, path);
-  } finally {
-    rmSync(temp, { force: true });
-  }
+  } finally { rmSync(temp, { force: true }); }
 }
 
 // Locate a member in already validated JSON without reformatting siblings or rounding numbers.
@@ -129,11 +127,12 @@ export function editToml(text, entry, account, platform) {
       const space = array ? /^(?:[ \t\r\n]|#[^\r\n]*)+/ : /^[ \t]+/;
       take(space);
       while (!take(close)) {
-        if (array) items.push(value());
+        if (array) items.push({ start: offset(), value: value(), end: offset() });
         else declare(items, 'key');
         take(space);
         if (take(close)) break;
         if (!take(/^,/)) throw invalid;
+        if (array) items.at(-1).comma = offset() - 1;
         take(space);
         if (!array && rest.startsWith('}')) throw invalid;
       }
@@ -201,12 +200,22 @@ export function editToml(text, entry, account, platform) {
     if (server && (env?.kind === 'array' || !(vars instanceof Map))) throw unmanaged;
     if (server) checkOwner(vars.get('LUCY_MEMORY_TOKEN_SOURCE')?.value, vars.get('LUCY_MEMORY_TOKEN_ACCOUNT')?.value, account);
     if (!entry) continue;
-    const { env: values, ...fields } = entry;
-    if (platform === 'linux') {
-      const names = server?.has('env_vars') ? server.get('env_vars').value : [];
-      if (!Array.isArray(names) || names.some((name) => typeof name !== 'string')) throw invalid;
-      fields.env_vars = [...new Set([...names, 'DBUS_SESSION_BUS_ADDRESS', 'XDG_RUNTIME_DIR'])];
-    }
+    const { env: values, ...fields } = entry, list = server?.get('env_vars');
+    const missing = new Set(platform === 'linux' ? ['DBUS_SESSION_BUS_ADDRESS', 'XDG_RUNTIME_DIR'] : []);
+    if (list) {
+      if (!Array.isArray(list.value)) throw invalid;
+      let separator = '';
+      for (const { start, end, value, comma } of list.value) {
+        const name = value instanceof Map ? value.get('name')?.value : value;
+        if (typeof name !== 'string') throw invalid;
+        if (conflicts.includes(name)) {
+          edits.push([start, end, '']);
+          if (comma) edits.push([comma, comma + 1, '']);
+        } else separator = comma ? '' : ',';
+        missing.delete(name);
+      }
+      if (missing.size) edits.push([list.end - 1, list.end - 1, separator + JSON.stringify([...missing]).slice(1, -1)]);
+    } else if (missing.size) fields.env_vars = [...missing];
     for (const key of conflicts) if (vars?.has(key)) {
       const node = vars.get(key);
       if (node.kind !== 'key') throw invalid;
