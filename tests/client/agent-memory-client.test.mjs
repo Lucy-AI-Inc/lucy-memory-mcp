@@ -55,6 +55,17 @@ test('recall uses deterministic transport-neutral operation with authentication'
   assert.equal('url' in wire.calls[0], false);
 });
 
+test('recall accepts include_identity only as an optional boolean', async () => {
+  const request = { scope: USER, query: 'profile' };
+  const wire = capture(recall());
+  const client = makeClient(wire.transport);
+  for (const input of [request, { ...request, include_identity: true }, { ...request, include_identity: false }]) {
+    await client.recall(requestJson(input));
+    assert.deepEqual(JSON.parse(wire.calls.at(-1).payload), input);
+  }
+  assert.throws(() => api.validateRecallRequest({ ...request, include_identity: 'true' }), ValidationFailureError);
+});
+
 test('canonical recall uses its strict projection operation and rejects structurally incoherent results', async () => {
   const wire = capture(canonicalRecall());
   const client = makeClient(wire.transport);

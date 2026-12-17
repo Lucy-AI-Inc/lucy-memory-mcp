@@ -78,11 +78,12 @@ export function validateKind(kind) {
 }
 export function validateRecallRequest(request) {
   object(request, 'recall request'); noAuthority(request);
-  allowed(request, new Set(['query', 'scope', 'keys', 'kinds', 'limit']), 'recall request');
+  allowed(request, new Set(['query', 'scope', 'keys', 'kinds', 'limit', 'include_identity']), 'recall request');
   bounded(request.query, 'query', { max: 1024 }); validateScope(request.scope);
   if (request.keys !== undefined) unique(request.keys, 'keys', 20, validateKey);
   if (request.kinds !== undefined) unique(request.kinds, 'kinds', MEMORY_KINDS.length, validateKind);
   if (request.limit !== undefined && (!Number.isInteger(request.limit) || request.limit < 1 || request.limit > 5)) throw new ValidationFailureError('limit must be an integer between 1 and 5.');
+  if (Object.hasOwn(request, 'include_identity') && typeof request.include_identity !== 'boolean') throw new ValidationFailureError('include_identity must be a boolean.');
   return request;
 }
 function commonProposal(request, keys) {
@@ -134,6 +135,7 @@ export function toRecallRequestDto(request) {
   if (Object.hasOwn(request, 'keys')) entries.push(['keys', frozenList(request.keys)]);
   if (Object.hasOwn(request, 'kinds')) entries.push(['kinds', frozenList(request.kinds)]);
   if (Object.hasOwn(request, 'limit')) entries.push(['limit', request.limit]);
+  if (Object.hasOwn(request, 'include_identity')) entries.push(['include_identity', request.include_identity]);
   return frozenRecord(entries);
 }
 export function toProposalRequestDto(request) {

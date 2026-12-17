@@ -49,6 +49,7 @@ export interface RecallRequest {
   keys?: string[];
   kinds?: MemoryKind[];
   limit?: number;
+  include_identity?: boolean;
 }
 
 export interface RecallResponse {
