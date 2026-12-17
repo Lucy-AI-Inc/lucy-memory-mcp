@@ -17,7 +17,7 @@ function runHelper(file, args, input) {
         if (file === 'secret-tool' && ['lookup', 'clear'].includes(args[0]) && error.code === 1 && !stderr) return resolve();
         return reject(new McpLifecycleError('SECURE_STORE_ERROR'));
       }
-      resolve(stdout.replace(/\r?\n$/, ''));
+      resolve(args[0] === 'search' ? stdout || stderr : stdout.replace(/\r?\n$/, ''));
     });
     child.stdin.on('error', () => reject(new McpLifecycleError('SECURE_STORE_ERROR')));
     child.stdin.end(input);
@@ -32,10 +32,9 @@ export async function secureStore(action, account, {
     const attributes = ['service', service, 'account', account];
     const command = action === 'store' ? ['store', '--label=Lucy Memory MCP'] : [action];
     const result = await run('secret-tool', [...command, ...attributes], token);
-    if (action !== 'clear' || result !== undefined) return result;
-    // A silent exit 1 can also mean the matching keyring was locked.
-    const remaining = await run('secret-tool', ['lookup', ...attributes]);
-    if (remaining !== undefined) throw new McpLifecycleError('SECURE_STORE_ERROR');
+    if (action !== 'clear') return result;
+    // Unlike lookup, search includes locked matches without requesting an unlock.
+    if (await run('secret-tool', ['search', '--all', ...attributes]) !== '') throw new McpLifecycleError('SECURE_STORE_ERROR');
     return;
   }
   if (platform === 'darwin') {

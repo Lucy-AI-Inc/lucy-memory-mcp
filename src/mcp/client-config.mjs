@@ -5,6 +5,12 @@ import formats from 'ajv-formats';
 
 export const validAccount = (id) => typeof id === 'string' && /^(?:claude|cursor|codex)-[a-f0-9]{24}$/.test(id);
 export const unmanaged = new Error('The lucy server is not managed by this installer. Rename it before retrying.');
+export const mismatch = new Error('Account belongs to another profile. Remove the lucy entry manually and delete its recorded credential.');
+
+function checkOwner(source, recorded, account) {
+  if (source !== 'keychain' || !validAccount(recorded)) throw unmanaged;
+  if (recorded !== account) throw mismatch;
+}
 
 export function writeAtomic(path, text, mode = 0o600) {
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
@@ -41,16 +47,15 @@ function member(text, open, name) {
   return found;
 }
 
-export function editJson(text, entry) {
-  const root = JSON.parse(text);
-  const open = text.search(/\S/);
+export function editJson(text, entry, account) {
+  const root = JSON.parse(text), open = text.search(/\S/);
   if (text[open] !== '{') throw new Error('Expected JSON object');
   const servers = member(text, open, 'mcpServers');
   if (servers && text[servers.start] !== '{') throw new Error('Expected servers object');
   const lucy = servers && member(text, servers.start, 'lucy');
   if (lucy) {
     const env = root.mcpServers.lucy?.env;
-    if (env?.LUCY_MEMORY_TOKEN_SOURCE !== 'keychain' || !validAccount(env.LUCY_MEMORY_TOKEN_ACCOUNT)) throw unmanaged;
+    checkOwner(env?.LUCY_MEMORY_TOKEN_SOURCE, env?.LUCY_MEMORY_TOKEN_ACCOUNT, account);
     return entry
       ? text.slice(0, lucy.start) + JSON.stringify(entry) + text.slice(lucy.end)
       : text.slice(0, lucy.removeFrom) + text.slice(lucy.removeTo);
@@ -62,7 +67,7 @@ export function editJson(text, entry) {
   return text.slice(0, at) + add + comma + text.slice(at);
 }
 
-export function editToml(text, entry, platform) {
+export function editToml(text, entry, account, platform) {
   // Consume complete statements so table-like lines in multiline values stay opaque.
   let rest = text;
   const invalid = new Error('Invalid or unsupported TOML');
@@ -148,6 +153,9 @@ export function editToml(text, entry, platform) {
       const date = take(/^\d{4}-\d\d-\d\d(?:[Tt ]\d\d:\d\d:\d\d(?:\.\d+)?(?:[Zz]|[+-]\d\d:\d\d)?)?/);
       const time = date || take(/^\d\d:\d\d:\d\d(?:\.\d+)?/);
       if (time) {
+        // Check local fields before the ISO validator adjusts for leap seconds.
+        const clock = date ? date.slice(11) : time;
+        if (clock && !/^(?:[01]\d|2[0-3]):[0-5]\d:(?:[0-5]\d|60)/.test(clock)) throw invalid;
         if (!formats.get(!date ? 'iso-time' : date.length === 10 ? 'date' : 'iso-date-time').validate(time)) throw invalid;
         return;
       }
@@ -185,8 +193,8 @@ export function editToml(text, entry, platform) {
   }
   for (const server of registrations) {
     const env = server.get('env'), vars = env?.keys ?? env?.value;
-    if (env?.kind === 'array' || !(vars instanceof Map) || vars.get('LUCY_MEMORY_TOKEN_SOURCE')?.value !== 'keychain'
-        || !validAccount(vars.get('LUCY_MEMORY_TOKEN_ACCOUNT')?.value)) throw unmanaged;
+    if (env?.kind === 'array' || !(vars instanceof Map)) throw unmanaged;
+    checkOwner(vars.get('LUCY_MEMORY_TOKEN_SOURCE')?.value, vars.get('LUCY_MEMORY_TOKEN_ACCOUNT')?.value, account);
   }
   if (!entry) return output;
   const nl = text.includes('\r\n') ? '\r\n' : '\n';
@@ -196,5 +204,5 @@ export function editToml(text, entry, platform) {
     ...(platform === 'linux' ? ['env_vars = ["DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR"]'] : []),
     '[mcp_servers.lucy.env]',
     ...Object.entries(entry.env).map(([key, value]) => `${key} = ${JSON.stringify(value)}`), '',
-  ].join(nl);
+  ].join(nl).replaceAll('\x7f', '\\u007F');
 }

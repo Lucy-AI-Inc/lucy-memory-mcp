@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { AgentMemoryClient } from '../client/client.mjs';
 import { createLucyHttpTransport } from '../client/http-transport.mjs';
-import { editJson, editToml, unmanaged, writeAtomic } from './client-config.mjs';
+import { editJson, editToml, mismatch, unmanaged, writeAtomic } from './client-config.mjs';
 import { McpLifecycleError } from './lifecycle.mjs';
 import { secureStore } from './secure-store.mjs';
 
@@ -61,12 +61,14 @@ export async function runInstaller([action, ...args], {
     const transport = createLucyHttpTransport({
       baseUrl, fetchImpl, allowInsecureLoopback: environment.LUCY_MEMORY_ALLOW_INSECURE_LOOPBACK === 'true',
     });
-    const config = {
-      claude: resolve(environment.CLAUDE_CONFIG_DIR || home, '.claude.json'),
-      cursor: resolve(home, '.cursor', 'mcp.json'),
-      codex: resolve(environment.CODEX_HOME || resolve(home, '.codex'), 'config.toml'),
-    }[client];
     failure = 'Cannot read client config. Check file format and permissions.';
+    const { CLAUDE_CONFIG_DIR, CODEX_HOME } = environment;
+    const legacy = resolve(CLAUDE_CONFIG_DIR || resolve(home, '.claude'), '.config.json');
+    const config = {
+      claude: client === 'claude' && lstatSync(legacy, { throwIfNoEntry: false }) ? legacy : resolve(CLAUDE_CONFIG_DIR || home, '.claude.json'),
+      cursor: resolve(home, '.cursor', 'mcp.json'),
+      codex: resolve(CODEX_HOME || resolve(home, '.codex'), 'config.toml'),
+    }[client];
     mkdirSync(dirname(config), { recursive: true, mode: 0o700 });
     const path = resolve(realpathSync(dirname(config)), basename(config));
     const lockPath = `${path}.lucy.lock`;
@@ -85,9 +87,7 @@ export async function runInstaller([action, ...args], {
       LUCY_MEMORY_PERMISSIONS: 'memory:read,memory:propose', LUCY_MEMORY_BASE_URL: baseUrl,
       ...(url.protocol === 'http:' && { LUCY_MEMORY_ALLOW_INSECURE_LOOPBACK: 'true' }),
     };
-    const entry = install ? {
-      command: process.execPath, args: [fileURLToPath(new URL('./bin.mjs', import.meta.url))], env,
-    } : undefined;
+    const entry = install && { command: process.execPath, args: [fileURLToPath(new URL('./bin.mjs', import.meta.url))], env };
     const stat = lstatSync(path, { throwIfNoEntry: false }), toml = client === 'codex';
     if (stat && !stat.isFile()) throw new Error(failure);
     if (stat && platform !== 'win32' && !(stat.mode & 0o222)) {
@@ -97,7 +97,7 @@ export async function runInstaller([action, ...args], {
     const text = stat ? new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(readFileSync(path))
       : toml ? '' : '{}\n';
     if (toml) failure = 'Invalid or unsupported TOML. Check syntax and use [mcp_servers.lucy] for Lucy.';
-    const updated = toml ? editToml(text, entry, platform) : editJson(text, entry);
+    const updated = toml ? editToml(text, entry, account, platform) : editJson(text, entry, account);
 
     const store = { platform, home, environment, run };
     const storeError = new McpLifecycleError('SECURE_STORE_ERROR').message;
@@ -139,7 +139,7 @@ export async function runInstaller([action, ...args], {
     memory = new AgentMemoryClient({ transport, token, permissions: ['memory:read'] });
   } catch (error) {
     // Parser, helper and transport errors may contain private input.
-    stderr.write(`${error === unmanaged ? unmanaged.message : failure}\n`);
+    stderr.write(`${error === unmanaged || error === mismatch ? error.message : failure}\n`);
     return 1;
   } finally {
     if (lock) {
