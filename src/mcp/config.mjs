@@ -1,9 +1,10 @@
 import { isAbsolute } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createLucyHttpTransport } from '../client/http-transport.mjs';
+import { parsePermissions } from './client-config.mjs';
 import { McpLifecycleError, runLifecycleStage } from './lifecycle.mjs';
+import { secureStore } from './secure-store.mjs';
 
-const PUBLIC_PERMISSIONS = new Set(['memory:read', 'memory:propose']);
 const configurationError = () => new McpLifecycleError('CONFIGURATION_ERROR');
 const optionalPositiveInteger = (value) => {
   if (value === undefined) return undefined;
@@ -16,15 +17,10 @@ const validateModulePath = (value) => (
   && (value.startsWith('file:') || isAbsolute(value))
 );
 
-export function loadLucyMemoryMcpConfig(environment = process.env) {
-  const token = environment.LUCY_MEMORY_TOKEN;
+export function loadLucyMemoryMcpConfig(environment = process.env, token = environment.LUCY_MEMORY_TOKEN) {
   if (typeof token !== 'string' || token.length === 0 || /[\r\n\0]/.test(token)) throw configurationError();
-  const permissions = String(environment.LUCY_MEMORY_PERMISSIONS ?? '')
-    .split(',')
-    .map((value) => value.trim())
-    .filter(Boolean);
-  if (permissions.length === 0 || new Set(permissions).size !== permissions.length
-      || permissions.some((permission) => !PUBLIC_PERMISSIONS.has(permission))) throw configurationError();
+  const permissions = parsePermissions(String(environment.LUCY_MEMORY_PERMISSIONS ?? ''));
+  if (!permissions) throw configurationError();
   const timeoutMs = Number(environment.LUCY_MEMORY_TIMEOUT_MS ?? 10_000);
   if (!Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 300_000) throw configurationError();
   const insecureLoopbackSetting = environment.LUCY_MEMORY_ALLOW_INSECURE_LOOPBACK;
@@ -55,6 +51,17 @@ export function loadLucyMemoryMcpConfig(environment = process.env) {
     ...(admissionModule === undefined ? {} : { admissionModule }),
     ...(hasBase ? { baseUrl } : { transportModule }),
   });
+}
+
+export async function loadStdioConfig(environment, options) {
+  let token = environment.LUCY_MEMORY_TOKEN;
+  if (token === undefined && environment.LUCY_MEMORY_TOKEN_SOURCE === 'keychain') {
+    token = await secureStore('lookup', environment.LUCY_MEMORY_TOKEN_ACCOUNT, { ...options, environment }).catch((error) => {
+      throw error instanceof McpLifecycleError ? error : new McpLifecycleError('SECURE_STORE_ERROR');
+    });
+    if (!token) throw new McpLifecycleError('SECURE_STORE_ERROR');
+  }
+  return runLifecycleStage('CONFIGURATION_ERROR', () => loadLucyMemoryMcpConfig(environment, token));
 }
 
 export async function loadAgentMemoryTransport(moduleSpecifier) {

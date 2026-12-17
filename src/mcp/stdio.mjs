@@ -2,7 +2,7 @@
 import { StdioServerTransport, serveStdio } from '@modelcontextprotocol/server/stdio';
 import { fileURLToPath } from 'node:url';
 import { AgentMemoryClient } from '../client/client.mjs';
-import { loadLucyMemoryMcpConfig, resolveLucyMemoryAdmission, resolveLucyMemoryTransport } from './config.mjs';
+import { loadStdioConfig, resolveLucyMemoryAdmission, resolveLucyMemoryTransport } from './config.mjs';
 import { createShutdownController, runLifecycleStage, safeLifecycleDiagnostic } from './lifecycle.mjs';
 import { createLucyMemoryMcpServer } from './server.mjs';
 
@@ -22,7 +22,7 @@ export async function startLucyMemoryMcpStdio({
 }
 
 export async function runLucyMemoryMcpStdio({ environment = process.env, stdin = process.stdin, stdout = process.stdout } = {}) {
-  const config = await runLifecycleStage('CONFIGURATION_ERROR', () => loadLucyMemoryMcpConfig(environment));
+  const config = await loadStdioConfig(environment);
   const transport = await runLifecycleStage('TRANSPORT_LOAD_ERROR', () => resolveLucyMemoryTransport(config));
   const admission = await resolveLucyMemoryAdmission(config);
   const client = new AgentMemoryClient({

@@ -15,7 +15,7 @@ function isLoopbackHostname(hostname) {
   return isIP(literal) === 6 && literal === '::1';
 }
 
-function normalizeBaseUrl(baseUrl, allowInsecureLoopback) {
+export function normalizeBaseUrl(baseUrl, allowInsecureLoopback) {
   if (typeof baseUrl !== 'string' || baseUrl.length === 0 || /[\r\n\0]/.test(baseUrl)) {
     throw new ValidationFailureError('baseUrl must be a non-empty http(s) URL.');
   }

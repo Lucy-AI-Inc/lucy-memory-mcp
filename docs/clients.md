@@ -12,6 +12,16 @@ You need a trusted checkout, Node.js `>=20 <25`, and a Lucy credential for the p
 
 Keep `LUCY_MEMORY_TOKEN` in the host's secret store or protected process environment. Do not commit it to a client configuration file.
 
+## One-step install
+
+Quit the client, then run `lucy-memory-mcp install --client claude`. Use `claude` for Claude Code or `cursor` for Cursor.
+
+Enter your API key at the hidden prompt or pipe it from a secret manager on stdin. Never pass it as an argument. The installer uses macOS Keychain, Linux `secret-tool` or Windows current-user DPAPI. If unavailable, configure stdio manually with `LUCY_MEMORY_TOKEN` in the host environment. At startup, an inherited `LUCY_MEMORY_TOKEN` takes precedence over the stored key.
+
+The installer registers `lucy` in your user config and checks recall without printing memories. To override `https://www.trylucy.ai`, add `--base-url https://your-api.example`. If recall fails, the registration stays in place. Rerun install with the same URL to retry with a new key. To change the URL, uninstall first. Restart the client after installation.
+
+Run `lucy-memory-mcp uninstall --client claude` with the same client name to remove its entry and stored key. From a source checkout, replace `lucy-memory-mcp` with `node src/mcp/bin.mjs` in either command.
+
 ## Source-checkout command
 
 ```json

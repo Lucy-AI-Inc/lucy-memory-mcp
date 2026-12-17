@@ -97,7 +97,7 @@ Restart the host after changing its MCP configuration, then confirm that it disc
 
 | Variable | Required | Description |
 |---|---:|---|
-| `LUCY_MEMORY_TOKEN` | yes | Bearer credential for Lucy. It must be nonempty and contain no line breaks or NUL bytes. |
+| `LUCY_MEMORY_TOKEN` | unless stdio uses the installer's secure store | Bearer credential for Lucy. It must be nonempty and contain no line breaks or NUL bytes. |
 | `LUCY_MEMORY_PERMISSIONS` | yes | Comma-separated, non-duplicated subset of `memory:read,memory:propose`. |
 | `LUCY_MEMORY_BASE_URL` | one transport | HTTPS base URL for the Lucy API. |
 | `LUCY_MEMORY_TRANSPORT_MODULE` | one transport | Advanced alternative: an absolute path or `file:` URL to a trusted custom transport module. |
