@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import test from 'node:test';
 import Ajv2020 from 'ajv/dist/2020.js';
 import addFormats from 'ajv-formats';
@@ -64,6 +64,21 @@ test('fresh client: Copilot repository installer writes exact canonical bytes id
   const second = installCopilotRepositorySkill(repositoryRoot);
   assert.deepEqual(second, { path: first.path, changed: false });
   assert.throws(() => installCopilotRepositorySkill(''), /non-empty path/);
+});
+
+test('onboarding usage is importable when the usage skill file is missing', async (t) => {
+  const temporaryRoot = mkdtempSync(join(tmpdir(), 'lucy-missing-skill-'));
+  t.after(() => rmSync(temporaryRoot, { recursive: true, force: true }));
+  mkdirSync(join(temporaryRoot, 'src/onboarding'), { recursive: true });
+  mkdirSync(join(temporaryRoot, 'contracts'));
+  copyFileSync(join(root, 'src/onboarding/usage.mjs'), join(temporaryRoot, 'src/onboarding/usage.mjs'));
+  copyFileSync(join(root, 'contracts/agent-manifest.json'), join(temporaryRoot, 'contracts/agent-manifest.json'));
+
+  const usage = await import(pathToFileURL(join(temporaryRoot, 'src/onboarding/usage.mjs')));
+  assert.equal(usage.LUCY_USAGE_SKILL, '');
+  assert.equal(usage.usageSkillCue(), '');
+  assert.equal(usage.usageSkillText(), '');
+  assert.throws(() => usage.installCopilotRepositorySkill(temporaryRoot), /skill is unavailable/);
 });
 
 test('fresh client: usage skill pins governed memory behaviors and safety', () => {

@@ -11,7 +11,7 @@ npm ci --ignore-scripts
 npm run test:mcp
 ```
 
-Requirements are Node.js `>=20 <25`, a Lucy credential, and a Lucy environment with Agent Memory HTTP v1 enabled.
+You need Node.js `>=20 <25` and a credential for the Lucy API.
 
 ## 2. Configure the host
 
@@ -46,7 +46,6 @@ Connecting MCP exposes tools; it does not guarantee that the host will use them 
   ```
 
   The helper writes `.github/skills/lucy-memory-first/SKILL.md` beneath the repository root and is safe to rerun after package updates.
-- **Grok:** add the canonical skill body to the workspace or agent custom instructions.
 - **Hermes:** the MCP server surfaces the canonical skill through its MCP `instructions`; also add the same file through Hermes' supported skill mechanism when proactive behavior must not depend on MCP-instruction support.
 - **Instruction-only hosts:** copy the canonical skill body into the host's persistent project instructions.
 
@@ -74,9 +73,9 @@ Call `memory_recall`:
 
 ```json
 {
-  "query": "Which project database decision has been approved?",
-  "scope": { "kind": "project", "id": "project_example" },
-  "keys": ["architecture.database"],
+  "query": "indentation",
+  "scope": { "kind": "project", "id": "project_abc" },
+  "keys": ["style.indentation"],
   "limit": 3
 }
 ```
@@ -90,12 +89,12 @@ Call `memory_propose` with durable, non-sensitive information:
 ```json
 {
   "operation": "create",
-  "key": "architecture.database",
+  "key": "style.indentation",
   "kind": "decision",
-  "scope": { "kind": "project", "id": "project_example" },
-  "content": "PostgreSQL is the approved project database.",
+  "scope": { "kind": "project", "id": "project_abc" },
+  "content": "Use tabs for indentation.",
   "justification": "The project owner approved the decision.",
-  "source_ref": "conversation:architecture-review",
+  "source_ref": "conversation:style-review",
   "idempotency_key": "123e4567-e89b-42d3-a456-426614174001"
 }
 ```

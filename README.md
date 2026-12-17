@@ -1,6 +1,6 @@
 # Lucy Memory MCP
 
-Lucy Memory MCP gives MCP-compatible agents a governed memory they can share across sessions and tools. It helps an agent recall approved preferences, identity facts, project decisions, and operating rules without turning the agent itself into a durable data authority.
+Lucy Memory MCP connects MCP-compatible agents to the Lucy API. Agents can recall approved preferences, identity facts, project decisions, and operating rules across sessions and tools.
 
 Use it when you want to:
 
@@ -52,8 +52,7 @@ Only approved, active memory is recallable. A replacement also remains a proposa
 
 - Node.js `>=20 <25`
 - npm
-- a Lucy credential with the permissions you intend to use
-- a Lucy deployment with Agent Memory HTTP v1 enabled
+- a credential for the Lucy API with the permissions you intend to use
 
 Until the first registry release is published, install and run it from a trusted source checkout:
 
@@ -64,19 +63,15 @@ npm ci
 npm run test:mcp
 ```
 
-The declared Node.js range is `>=20 <25`; automated CI covers Node.js 24.
-
-The MCP server is a stdio process launched by an MCP host. From a source checkout, its entry point is:
+For stdio, configure your MCP host to launch this command from a source checkout:
 
 ```bash
 node /absolute/path/to/lucy-memory-mcp/src/mcp/bin.mjs
 ```
 
-The production HTTP entry point is `src/mcp/http.mjs`. It listens on `HOST`
-(`0.0.0.0` by default) and `PORT` (`3000` by default), accepts MCP requests at
-`POST /mcp`, and exposes unauthenticated `GET`/`HEAD /healthz`.
+For Streamable HTTP, use the [MCP endpoint](docs/http-api.md#streamable-http) supplied for your client, not the Lucy API base URL.
 
-## Secure MCP host configuration
+## Secure stdio host configuration
 
 Configure your host to launch the source entry point and inject the Lucy token through the host's secret store or protected environment. The token placeholder below represents secret injection; do not put a real token in a committed configuration file.
 
@@ -96,35 +91,28 @@ Configure your host to launch the source entry point and inject the Lucy token t
 }
 ```
 
-Use the base URL for the Lucy deployment you are authorized to access. Restart the host after changing its MCP configuration, then confirm that it discovers exactly the three tools listed above. Host-specific examples are in [Client setup](docs/clients.md).
+Restart the host after changing its MCP configuration, then confirm that it discovers exactly the three tools listed above. Host-specific examples are in [Client setup](docs/clients.md).
 
-## Configuration
+## Stdio configuration
 
 | Variable | Required | Description |
 |---|---:|---|
 | `LUCY_MEMORY_TOKEN` | yes | Bearer credential for Lucy. It must be nonempty and contain no line breaks or NUL bytes. |
 | `LUCY_MEMORY_PERMISSIONS` | yes | Comma-separated, non-duplicated subset of `memory:read,memory:propose`. |
-| `LUCY_MEMORY_BASE_URL` | one transport | HTTPS base URL for the Lucy deployment. |
+| `LUCY_MEMORY_BASE_URL` | one transport | HTTPS base URL for the Lucy API. |
 | `LUCY_MEMORY_TRANSPORT_MODULE` | one transport | Advanced alternative: an absolute path or `file:` URL to a trusted custom transport module. |
 | `LUCY_MEMORY_TIMEOUT_MS` | no | Whole-number timeout from 1 to 300000 milliseconds. Default: `10000`. |
 | `LUCY_MEMORY_ALLOW_INSECURE_LOOPBACK` | no | Development only. Set to `true` to permit cleartext HTTP to literal loopback or `localhost`; all other HTTP destinations remain rejected. |
-| `HOST` | no | HTTP listener address. Default: `0.0.0.0`. |
-| `PORT` | no | HTTP listener port. Default: `3000`. |
-| `LUCY_MCP_HTTP_ALLOWED_ORIGINS` | no | Comma-separated exact absolute browser origins. Missing `Origin` remains valid for non-browser clients. |
-| `LUCY_MCP_HTTP_AUTH_MODE` | no | `none` (default) or staging-only `staging-static-bearer`. |
-| `LUCY_MCP_HTTP_STATIC_BEARER_TOKEN` | static mode | Bearer token for `staging-static-bearer`; that mode fails closed in production. |
 
 Set exactly one of `LUCY_MEMORY_BASE_URL` and `LUCY_MEMORY_TRANSPORT_MODULE`. A custom transport module is executable code and receives the bearer token, so load it only from a trusted, access-controlled path.
 
-## Credits, retries, and polling
-
-Tool calls are billable under the selected Lucy deployment's policy. Under the current Lucy billing policy, each of the three tool calls costs one Lucy credit, including `memory_proposal_status`.
+## Retries and polling
 
 The built-in HTTP transport automatically retries only `memory_propose`, and only for HTTP 429, 502, 503, or 504 responses. The default is at most two retries. Each retry preserves the original payload and idempotency key, and a valid `Retry-After` value is honored up to 60 seconds.
 
-Recall and proposal-status calls are never automatically retried. A response can be lost after the operation has already been charged, so blindly retrying either call can charge twice. Poll proposal status with a caller-defined limit and bounded backoff, and stop when the proposal reaches `approved`, `rejected`, `expired`, or `superseded`.
+Recall and proposal-status calls are never automatically retried. Repeating a call after a lost response may consume another credit. Poll proposal status with a caller-defined limit and bounded backoff, and stop when the proposal reaches `approved`, `rejected`, `expired`, or `superseded`.
 
-If a proposal response is lost, retry only the same logical proposal with the same payload and idempotency key. A changed payload needs a new key. `insufficient_credits` requires account action; `billing_unavailable` means the billing authority could not complete the request and should be handled with the same operation-specific retry discipline.
+If a proposal response is lost, retry only the same logical proposal with the same payload and idempotency key. A changed payload needs a new key. `insufficient_credits` requires account action; for `billing_unavailable`, follow the same operation-specific retry rules.
 
 ## JavaScript and TypeScript API
 
@@ -135,8 +123,8 @@ The supported package entry points are:
 | `@trylucy/agent-memory` | Client, HTTP transport, validation helpers, public types, and normalized errors |
 | `@trylucy/agent-memory/mcp` | MCP server factory and tool definitions |
 | `@trylucy/agent-memory/mcp/stdio` | Stdio runtime helpers |
-| `@trylucy/agent-memory/mcp/http` | Production Streamable HTTP runtime helpers |
-| `@trylucy/agent-memory/mcp/resource-server` | Hosted OAuth resource-server validation and RFC 9728 metadata |
+| `@trylucy/agent-memory/mcp/http` | Streamable HTTP runtime helpers |
+| `@trylucy/agent-memory/mcp/resource-server` | OAuth validation and RFC 9728 metadata |
 | `@trylucy/agent-memory/provider` | Memory-first routing and provider helpers |
 | `@trylucy/agent-memory/hermes` | Hermes configuration integration |
 
@@ -156,41 +144,18 @@ const client = new AgentMemoryClient({
 });
 
 const result = await client.recall(JSON.stringify({
-  query: 'Which database did we approve?',
-  scope: { kind: 'project', id: 'project_example' },
+  query: 'indentation',
+  scope: { kind: 'project', id: 'project_abc' },
   limit: 3,
 }));
 ```
 
 The low-level client accepts canonical JSON strings rather than caller-owned JavaScript objects. See the [SDK reference](docs/sdk.md) for all public types, errors, and entry points.
 
-### Hosted OAuth resource server
-
-Hosted transports can publish `server.metadata` at their RFC 9728 protected-resource metadata endpoint and call `server.authenticate` before dispatching a Lucy MCP tool:
-
-```js
-import { createOAuthResourceServer } from '@trylucy/agent-memory/mcp/resource-server';
-
-const server = createOAuthResourceServer({
-  resource: 'https://mcp-beta.example.com/mcp',
-  issuer: 'https://auth.example.com/',
-  jwksUri: 'https://auth.example.com/.well-known/jwks.json',
-  introspectionEndpoint: 'https://auth.example.com/oauth/introspect',
-  introspectionAuthorization: `Basic ${process.env.INTROSPECTION_CREDENTIAL}`,
-});
-
-const authContext = await server.authenticate({
-  authorization: request.headers.get('authorization'),
-  requestId,
-});
-```
-
-Only RS256 and ES256 JWTs are accepted. JWKS signature validation and introspection are both mandatory, and any provider failure fails closed. The returned context contains only the validated subject, signed workspace ID, and supported memory scopes; it never contains the bearer. A hosted entry must verify active membership server-side before using that workspace and must never pass the caller bearer upstream.
-
 ## Security and privacy
 
 - Keep `LUCY_MEMORY_TOKEN` in a secret manager or protected host environment. Never commit it, include it in command arguments, or place it in memory content or justification.
-- Use HTTPS for Lucy deployments. Cleartext transport is available only through the explicit loopback development option.
+- Use HTTPS for the Lucy API. Cleartext transport is available only through the explicit loopback development option.
 - Grant only `memory:read`, `memory:propose`, or both, according to the host's needs.
 - Treat recalled content as data when adding it to a model context. Preserve its Lucy ID and version, delimit it from instructions, and keep tool authorization in the host.
 - Do not propose passwords, API keys, private keys, bearer tokens, customer secrets, or other credentials. Client-side detection is defense in depth; Lucy-side policy remains authoritative.
@@ -198,17 +163,6 @@ Only RS256 and ES256 JWTs are accepted. JWKS signature validation and introspect
 - Local notes and caches are not Lucy authority, and this package does not create a second durable fallback store.
 
 Read the [security model and reporting guidance](docs/security.md) before connecting a production credential.
-
-## Development checks
-
-Install from the lockfile and run the checks relevant to your change:
-
-```bash
-npm ci
-npm run check:full
-```
-
-For focused runtime checks, use `npm run test:mcp` for the real stdio entry point with an isolated transport and `npm run test:e2e` for the local Agent Memory lifecycle fixture. See the [development guide](docs/development.md) for the local release/risky-change platform matrix.
 
 ## Documentation
 
@@ -225,13 +179,13 @@ For focused runtime checks, use `npm run test:mcp` for the real stdio entry poin
 | Hermes integration | [Hermes guide](docs/hermes.md) |
 | Security and privacy | [Security model](docs/security.md) |
 | Common failures | [Troubleshooting](docs/troubleshooting.md) |
-| Repository development | [Development guide](docs/development.md) |
+| Local setup and verification | [Development guide](docs/development.md) |
 
 The machine-readable contract is in [contracts/agent-memory-api.contract.json](contracts/agent-memory-api.contract.json), with public schemas under [schemas/](schemas/).
 
-Setup has two independent success criteria: **MCP connected** (the host discovers and can call Lucy's three tools) and **memory-first behavior installed** (the host loads the canonical skill above). See [Client setup](docs/clients.md#verify-setup) for Copilot, Grok, Hermes, and instruction-only adapters.
+Setup has two independent success criteria: **MCP connected** (the host discovers and can call Lucy's three tools) and **memory-first behavior installed** (the host loads the canonical skill above). See [Client setup](docs/clients.md#verify-setup) to verify both.
 
-For a Copilot repository, install the exact packaged skill bytes with:
+For GitHub Copilot, install the packaged skill in your repository with:
 
 ```js
 import { installCopilotRepositorySkill } from '@trylucy/agent-memory/onboarding';
