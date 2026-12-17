@@ -8,7 +8,7 @@ const RESOURCE = 'https://mcp-beta.example.test/mcp';
 const ISSUER = 'https://auth.example.test';
 const JWKS = `${ISSUER}/jwks`;
 const INTROSPECTION = `${ISSUER}/introspect`;
-const PRODUCT = 'https://product.example.test';
+const API_ORIGIN = 'https://api.example.test';
 const SUBJECT = '11111111-1111-1111-1111-111111111111';
 const WORKSPACE = '22222222-2222-2222-2222-222222222222';
 const SERVICE = 'service-credential-000000000000000000000000';
@@ -29,7 +29,7 @@ test('hosted surface is the shared exact three-tool surface', () => {
 const ENV = Object.freeze({
   HOSTED_MCP_ENABLED: 'true',
   HOSTED_MCP_CANONICAL_URL: RESOURCE,
-  HOSTED_MCP_PRODUCT_BASE_URL: PRODUCT,
+  HOSTED_MCP_PRODUCT_BASE_URL: API_ORIGIN,
   HOSTED_MCP_PRODUCT_SERVICE_CREDENTIAL: SERVICE,
   HOSTED_MCP_OAUTH_ISSUER: ISSUER,
   HOSTED_MCP_OAUTH_JWKS_URL: JWKS,
@@ -93,7 +93,7 @@ function fakeDependencies(overrides = {}) {
   const calls = [];
   const logs = [];
   const fetchImpl = async (url, init = {}) => {
-    const path = String(url).startsWith(PRODUCT) ? new URL(url).pathname : String(url);
+    const path = String(url).startsWith(API_ORIGIN) ? new URL(url).pathname : String(url);
     calls.push({ url: String(url), path, init });
     if (url === JWKS) return Response.json({ keys: [jwk] });
     if (url === INTROSPECTION) return Response.json({ active: true, sub: SUBJECT, workspace_id: WORKSPACE });
@@ -180,7 +180,7 @@ test('missing OAuth bearer returns the exact path-suffixed challenge without pro
   assert.equal(calls, 0);
 });
 
-test('authenticated tools/list uses the shared three-tool server without PRODUCT calls', async () => {
+test('authenticated tools/list uses the shared three-tool server without Lucy API calls', async () => {
   const { handler, calls } = fakeDependencies();
   const response = await handler(mcpRequest(mcpBody('tools/list')));
   assert.equal(response.status, 200);
@@ -190,10 +190,10 @@ test('authenticated tools/list uses the shared three-tool server without PRODUCT
     'memory_propose',
     'memory_proposal_status',
   ]);
-  assert.equal(calls.some(({ url }) => url.startsWith(PRODUCT)), false);
+  assert.equal(calls.some(({ url }) => url.startsWith(API_ORIGIN)), false);
 });
 
-test('wrong resource, revoked token, and provider outage fail before PRODUCT', async () => {
+test('wrong resource, revoked token, and provider outage fail before calling the Lucy API', async () => {
   for (const [token, introspection, expected] of [
     [accessToken({ resource: 'https://wrong.example/mcp' }), { active: true }, 401],
     [accessToken(), { active: false }, 401],
@@ -207,7 +207,7 @@ test('wrong resource, revoked token, and provider outage fail before PRODUCT', a
         if (url === JWKS) return Response.json({ keys: [jwk] });
         if (url === INTROSPECTION) return Response.json(introspection);
         productCalls += 1;
-        throw new Error('PRODUCT must not be reached');
+        throw new Error('The Lucy API must not be reached');
       },
     });
     const response = await handler(mcpRequest(mcpBody('tools/list'), { token }));
@@ -229,7 +229,7 @@ test('wrong resource, revoked token, and provider outage fail before PRODUCT', a
   assert.equal(unavailable.headers.has('www-authenticate'), false);
 });
 
-test('8 KiB raw body cap and exact Origin allowlist reject before auth or PRODUCT', async () => {
+test('8 KiB raw body cap and exact Origin allowlist reject before auth or Lucy API calls', async () => {
   let calls = 0;
   const handler = createHostedMcpHandler({
     environment: { ...ENV, HOSTED_MCP_ALLOWED_ORIGINS: 'https://allowed.example' },
@@ -317,7 +317,7 @@ test('read-only token gets exact insufficient-scope challenge before exchange/ad
   assert.deepEqual(await response.json(), { error: 'insufficient_scope' });
   assert.equal(response.headers.get('www-authenticate'),
     'Bearer resource_metadata="https://mcp-beta.example.test/.well-known/oauth-protected-resource/mcp", error="insufficient_scope", scope="memory:propose"');
-  assert.equal(calls.some((url) => url.startsWith(PRODUCT)), false);
+  assert.equal(calls.some((url) => url.startsWith(API_ORIGIN)), false);
 });
 
 test('admission stable errors preserve global/scope limit and release is attempted on MCP failure', async () => {
@@ -328,7 +328,7 @@ test('admission stable errors preserve global/scope limit and release is attempt
       logger: () => {},
       random: () => Buffer.alloc(16, 1),
       fetchImpl: async (url, init) => {
-        const path = String(url).startsWith(PRODUCT) ? new URL(url).pathname : String(url);
+        const path = String(url).startsWith(API_ORIGIN) ? new URL(url).pathname : String(url);
         if (path.endsWith('/admission/acquire')) {
           return productJson({ error: 'rate_limit', limit, retry_after_ms: 250 }, { status: 429 });
         }
@@ -361,7 +361,7 @@ test('an acquired lease is released even when MCP transport handling fails', asy
     logger: () => {},
     random: () => Buffer.alloc(16, 1),
     fetchImpl: async (url, init) => {
-      const path = String(url).startsWith(PRODUCT) ? new URL(url).pathname : String(url);
+      const path = String(url).startsWith(API_ORIGIN) ? new URL(url).pathname : String(url);
       if (path.endsWith('/admission/release')) {
         released.push(JSON.parse(init.body).lease);
         return productJson({ released: true });
@@ -388,7 +388,7 @@ test('an acquired lease is released even when MCP transport handling fails', asy
   assert.deepEqual(released, [LEASE]);
 });
 
-test('PRODUCT disabled and unavailable responses retain stable public codes', async () => {
+test('Lucy API disabled and unavailable responses retain stable public codes', async () => {
   for (const [productBody, expectedBody] of [
     [{ error: 'hosted_mcp_disabled' }, { error: 'hosted_mcp_disabled' }],
     [{ error: 'hosted_mcp_unavailable' }, { error: 'hosted_mcp_unavailable' }],
@@ -398,7 +398,7 @@ test('PRODUCT disabled and unavailable responses retain stable public codes', as
       logger: () => {},
       random: () => Buffer.alloc(16, 1),
       fetchImpl: async (url) => {
-        const path = String(url).startsWith(PRODUCT) ? new URL(url).pathname : String(url);
+        const path = String(url).startsWith(API_ORIGIN) ? new URL(url).pathname : String(url);
         if (url === JWKS) return Response.json({ keys: [jwk] });
         if (url === INTROSPECTION) return Response.json({ active: true, sub: SUBJECT, workspace_id: WORKSPACE });
         if (path.endsWith('/credential-exchange')) return productJson(productBody, { status: 503 });
@@ -434,7 +434,7 @@ test('guarded static staging mode is isolated from OAuth metadata and production
     HOSTED_MCP_ENABLED: 'true',
     HOSTED_MCP_AUTH_MODE: 'staging-static-bearer',
     HOSTED_MCP_CANONICAL_URL: 'https://mcp-preview.example.test/mcp',
-    HOSTED_MCP_PRODUCT_BASE_URL: PRODUCT,
+    HOSTED_MCP_PRODUCT_BASE_URL: API_ORIGIN,
     HOSTED_MCP_PRODUCT_SERVICE_CREDENTIAL: SERVICE,
     HOSTED_MCP_LOG_HASH_KEY: LOG_KEY,
     HOSTED_MCP_STAGING_STATIC_BEARER: 'preview-only-token',

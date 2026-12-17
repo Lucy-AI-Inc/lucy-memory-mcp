@@ -1,6 +1,6 @@
 {
   "id": "mem_123",
-  "key": "architecture.database",
+  "key": "style.indentation",
   "kind": "decision",
   "lifecycle": "revoked",
   "schema_version": "1",

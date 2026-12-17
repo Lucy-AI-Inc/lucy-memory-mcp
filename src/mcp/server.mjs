@@ -252,9 +252,8 @@ export async function createLucyMemoryMcpServer({
         lease = admittedLease;
       }
       const result = await REFLECT_APPLY(operation, memoryClient, [argumentsJson]);
-      // Keep billing correlation in tool text for acceptance/agents. Strip it from
-      // structuredContent so frozen AM-01 outputSchema (additionalProperties:false) still validates.
-      const { operation_id: _billingOperationId, ...am01Structured } = result && typeof result === 'object' && !Array.isArray(result)
+      // Keep operation_id in tool text only; the AM-01 output schema rejects extra fields.
+      const { operation_id: _operationId, ...am01Structured } = result && typeof result === 'object' && !Array.isArray(result)
         ? result
         : { ...(result ?? {}) };
       outcome = 'success';

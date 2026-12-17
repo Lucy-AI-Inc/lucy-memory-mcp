@@ -133,8 +133,8 @@ test('HTTP transport does not auto-retry recall after 503', async () => {
 test('HTTP transport preserves natural-language canonical recall queries and sends the exact projection header', async () => {
   const calls = [];
   const queries = [
-    "What is Brian's favorite topping on pizza?",
-    "When is Brian's mother's birthday?",
+    "What is Ada's favorite topping on pizza?",
+    "When is Ada's mother's birthday?",
   ];
   const transport = createLucyHttpTransport({
     baseUrl: 'https://example.test', maxRetries: 2,

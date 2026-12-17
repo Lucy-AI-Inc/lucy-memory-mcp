@@ -1,12 +1,12 @@
 {
   "keys": [
-    "architecture.database"
+    "style.indentation"
   ],
   "kinds": [
     "decision"
   ],
   "limit": 3,
-  "query": "What database is canonical?",
+  "query": "How should I indent code?",
   "scope": {
     "id": "project_abc",
     "kind": "project"

@@ -1,8 +1,8 @@
 {
-  "content": "PostgreSQL is canonical.",
+  "content": "Use tabs for indentation.",
   "idempotency_key": "not-a-uuid-but-long-enough",
   "justification": "The user finalized this decision.",
-  "key": "architecture.database",
+  "key": "style.indentation",
   "kind": "decision",
   "operation": "create",
   "scope": {

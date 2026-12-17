@@ -7,7 +7,7 @@
   "proposal_version": 1,
   "relations": [],
   "requested": {
-    "key": "architecture.database",
+    "key": "style.indentation",
     "kind": "decision",
     "scope": {
       "id": "project_abc",

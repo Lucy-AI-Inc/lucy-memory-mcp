@@ -77,7 +77,7 @@ export function createHostedMcpProductClient({
 } = {}) {
   if (typeof baseUrl !== 'string' || typeof serviceCredential !== 'string'
     || !/^req_[a-f0-9]{32}$/.test(requestId) || typeof fetchImpl !== 'function') {
-    throw new TypeError('Invalid hosted PRODUCT client configuration.');
+    throw new TypeError('Invalid Lucy API client configuration.');
   }
   const headers = Object.freeze({
     accept: 'application/json',
