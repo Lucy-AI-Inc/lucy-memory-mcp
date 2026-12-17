@@ -23,12 +23,13 @@ function runHelper(file, args, input) {
   return new Promise((resolve, reject) => {
     const child = childProcess.execFile(file, args, { env, windowsHide: true, timeout: 60_000, killSignal: 'SIGKILL' }, (error, stdout, stderr) => {
       if (error) {
-        // Both commands report errSecItemNotFound with this fixed operation name and a localized message.
+        // This localized search diagnostic can also mask a lookup failure.
         if (file === security && error.code === 44 && ['find-generic-password', 'delete-generic-password'].includes(args[0])
             && !stdout && /^security: SecKeychainSearchCopyNext: \S[^\r\n]*\r?\n?$/.test(stderr)) return resolve();
         if (file === 'secret-tool' && ['lookup', 'clear'].includes(args[0]) && error.code === 1 && !stderr) return resolve();
         return reject(new McpLifecycleError('SECURE_STORE_ERROR'));
       }
+      if (file === security && args[0] === '-i' && stderr.includes('security:')) return reject(new McpLifecycleError('SECURE_STORE_ERROR'));
       resolve(args[0] === 'search' ? stdout || stderr : stdout.replace(/\r?\n$/, ''));
     });
     child.stdin.on('error', () => reject(new McpLifecycleError('SECURE_STORE_ERROR')));
@@ -47,14 +48,23 @@ export async function secureStore(action, account, { platform = process.platform
     if (await run('secret-tool', ['search', '--all', ...attributes]) !== '') throw new McpLifecycleError('SECURE_STORE_ERROR');
     return;
   } else if (platform === 'darwin') {
-    if (action === 'store') {
-      // Interactive mode keeps the password out of argv; -X accepts only hex data.
-      const input = `add-generic-password -U -s ${service} -a ${account} -X ${Buffer.from(token).toString('hex')}\n`;
-      if (input.length >= 4096) throw new McpLifecycleError('SECURE_STORE_ERROR');
-      return run(security, ['-i'], input);
+    const attributes = ['-s', service, '-a', account];
+    if (action === 'clear') {
+      await run(security, ['delete-generic-password', ...attributes]);
+      if (await run(security, ['find-generic-password', ...attributes]) !== undefined) throw new McpLifecycleError('SECURE_STORE_ERROR');
+      return;
     }
-    const command = action === 'clear' ? ['delete-generic-password'] : ['find-generic-password', '-w'];
-    return run(security, [...command, '-s', service, '-a', account]);
+    const lookup = ['find-generic-password', '-w', ...attributes];
+    if (action === 'lookup') return run(security, lookup);
+    if (action === 'store' || action === 'create') {
+      // Interactive mode keeps the password out of argv; -X accepts only hex data.
+      const update = action === 'store' ? ' -U' : '';
+      const input = `add-generic-password${update} ${attributes.join(' ')} -X ${Buffer.from(token).toString('hex')}\n`;
+      if (input.length >= 4096) throw new McpLifecycleError('SECURE_STORE_ERROR');
+      await run(security, ['-i'], input);
+      if (await run(security, lookup) !== token) throw new McpLifecycleError('SECURE_STORE_ERROR');
+      return;
+    }
   } else if (platform === 'win32') {
     if (invalidRoot(environment, platform, undefined, home)) throw new McpLifecycleError('INVALID_STORE_PATH');
     const path = join(environment.APPDATA || join(home, 'AppData', 'Roaming'), service, `${account}.dpapi`);

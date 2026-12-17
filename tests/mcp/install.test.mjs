@@ -16,10 +16,14 @@ const markers = { LUCY_MEMORY_TOKEN_SOURCE: 'keychain', LUCY_MEMORY_TOKEN_ACCOUN
 function fixture(t, platform = 'linux') {
   const home = mkdtempSync(join(tmpdir(), 'lucy-install-')).replace(/^\//, '//'); // Simulate UNC on POSIX.
   t.after(() => rmSync(home, { recursive: true, force: true }));
+  let macKey;
   const calls = [], requests = [], options = { home, platform, signals: new EventEmitter(), environment: { APPDATA: `${home}/app data` },
     run(file, args, input) {
       calls.push({ file, args, input });
-      if (['lookup', 'find-generic-password'].includes(args[0]) || input === ciphertext) return key;
+      if (args[0] === 'find-generic-password') return macKey;
+      if (args[0] === 'delete-generic-password') macKey = undefined;
+      if (args[0] === '-i') macKey = key;
+      if (args[0] === 'lookup' || input === ciphertext) return key;
       return platform === 'win32' ? ciphertext : '';
     },
     fetchImpl(url, request) {
@@ -60,9 +64,11 @@ for (const [platform, client] of [['linux', 'cursor'], ['darwin', 'claude'], ['w
       assert.equal(request.headers.authorization, `Bearer ${key}`);
     }
     assert.equal((await loadStdioConfig({ ...options.environment, ...env }, options)).token, key);
-    const [store, lookup] = calls.slice(-2), file = join(options.environment.APPDATA, 'lucy-memory-mcp', `${account}.dpapi`);
+    const store = calls.at(platform === 'darwin' ? -3 : -2), lookup = calls.at(-1);
+    const file = join(options.environment.APPDATA, 'lucy-memory-mcp', `${account}.dpapi`);
     if (platform === 'darwin') {
       assert.deepEqual([store.args, lookup.args[0]], [['-i'], 'find-generic-password']);
+      assert.match(store.input, / -U /);
       assert.match(store.input, new RegExp(`-a ${account} -X ${Buffer.from(key).toString('hex')}\n$`));
     } else if (windows) {
       assert.match(store.file, /powershell\.exe$/);
@@ -70,7 +76,7 @@ for (const [platform, client] of [['linux', 'cursor'], ['darwin', 'claude'], ['w
     } else assert.deepEqual([store.file, store.input, lookup.args[0]], ['secret-tool', key, 'lookup']);
     if (!windows) assert.equal(lookup.args.at(-1), account);
     await cli(uninstall);
-    const after = read(path), count = calls.length, cleared = calls.at(platform === 'linux' ? -2 : -1).args[0];
+    const after = read(path), count = calls.length, cleared = calls.at(windows ? -1 : -2).args[0];
     assert.deepEqual(JSON.parse(after).mcpServers, {});
     if (windows) assert.equal(existsSync(file), false);
     else assert.equal(cleared, clear);
@@ -141,6 +147,41 @@ for (const action of ['lookup', 'clear']) test(`macOS ${action}: exit 44 require
   assert.equal(await secureStore(action, account, { platform: 'darwin' }), undefined);
   for ([code, stderr] of [[44, ''], [44, 'security: search failed'], [44, `security: search failed\n${missing}`], [1, missing]])
     await assert.rejects(secureStore(action, account, { platform: 'darwin' }), { code: 'SECURE_STORE_ERROR' });
+});
+test('macOS: a false miss cannot replace or roll back an existing key', async (t) => {
+  const { options, cli, json, requests } = fixture(t, 'darwin');
+  delete options.run;
+  const actions = [];
+  let update, error;
+  t.mock.method(childProcess, 'execFile', (_, [action], opts, done) => {
+    actions.push(action);
+    const stdin = new PassThrough();
+    stdin.on('finish', () => {
+      if (action !== '-i') return done({ code: 44 }, '', 'security: SecKeychainSearchCopyNext: Item not found.\n');
+      update = stdin.read().toString().includes(' -U ');
+      done(error, '', `security: SecKeychainItemCreateFromContent: Duplicate ${key}\n`);
+    });
+    return { stdin };
+  });
+  for (error of [{ code: 45 }, null]) {
+    actions.length = 0;
+    assert.match(await cli(['install', '--client', 'claude'], 1), /secure store/);
+    assert.deepEqual([actions, update, existsSync(json), requests], [['find-generic-password', '-i'], false, false, []]);
+  }
+});
+test('macOS: verify writes, rollback and uninstall even when the helper reports success or absence', async (t) => {
+  const { options, cli, json, requests } = fixture(t, 'darwin'), install = ['install', '--client', 'claude'];
+  let stored;
+  options.run = (_, [action]) => action === 'find-generic-password' ? stored : undefined;
+  assert.match(await cli(install, 1), /secure store/);
+  assert.deepEqual([existsSync(json), requests], [false, []]);
+  options.run = (_, [action]) => {
+    if (action === '-i') stored = key;
+    if (action === 'find-generic-password') return stored;
+  };
+  options.writeConfig = () => { throw new Error(key); };
+  assert.match(await cli(install, 1), /Could not restore/);
+  assert.match(await cli(['uninstall', '--client', 'claude'], 1), /Rerun uninstall/);
 });
 test('Linux limits helper environment and runtime and checks for locked items after removal', { skip: process.platform !== 'linux' }, async (t) => {
   const { home, options, cli } = fixture(t), env = process.env, exec = t.mock.method(childProcess, 'execFile');

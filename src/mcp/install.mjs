@@ -104,10 +104,13 @@ export async function runInstaller([action, ...args], {
     failure = storeError;
     const previous = install && await secureStore('lookup', account, store);
     verifyConfig();
+    // A Keychain search can hide an existing item. Never update or roll back a failed create.
+    const createOnly = install && platform === 'darwin' && previous === undefined;
+    if (install) failure = createOnly ? 'Cannot confirm key creation in the secure store. Rerun install.' : storeError;
+    if (createOnly) await secureStore('create', account, store, token);
     try {
       if (install) {
-        failure = storeError;
-        await secureStore('store', account, store, token);
+        if (!createOnly) await secureStore('store', account, store, token);
         verifyConfig();
       }
       if (text !== updated) writeConfig(path, bom + updated, stat && (stat.mode & 0o777));
