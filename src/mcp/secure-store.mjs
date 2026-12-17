@@ -1,20 +1,19 @@
 import childProcess from 'node:child_process';
 import { readFileSync, rmSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { isAbsolute, join } from 'node:path';
+import { isAbsolute, join, win32 } from 'node:path';
 import { validAccount, writeAtomic } from './client-config.mjs';
 import { McpLifecycleError } from './lifecycle.mjs';
 
-const service = 'lucy-memory-mcp';
+const service = 'lucy-memory-mcp', security = '/usr/bin/security';
 
 export function invalidRoot(environment, platform, client) {
   const names = platform === 'win32' ? ['APPDATA', 'SystemRoot'] : [];
   if (client === 'claude') names.push('CLAUDE_CONFIG_DIR');
   if (client === 'codex') names.push('CODEX_HOME');
-  for (const name of names) {
-    const root = environment[name];
-    if (root && (!isAbsolute(root) || /[\r\n\0]/.test(root))) return name;
-  }
+  // Only drive-absolute and UNC roots are longer than "C:" on Windows.
+  const absolute = platform === 'win32' ? (path) => win32.parse(path).root.length > 2 : isAbsolute;
+  return names.find((name) => environment[name] && (!absolute(environment[name]) || /[\r\n\0]/.test(environment[name])));
 }
 
 function runHelper(file, args, input) {
@@ -22,7 +21,8 @@ function runHelper(file, args, input) {
   return new Promise((resolve, reject) => {
     const child = childProcess.execFile(file, args, { env, windowsHide: true, timeout: 60_000, killSignal: 'SIGKILL' }, (error, stdout, stderr) => {
       if (error) {
-        if (file === '/usr/bin/security' && ['find-generic-password', 'delete-generic-password'].includes(args[0]) && error.code === 44) return resolve();
+        if (file === security && error.code === 44 && ['find-generic-password', 'delete-generic-password'].includes(args[0])
+            && stderr?.includes('could not be found in the keychain')) return resolve();
         if (file === 'secret-tool' && ['lookup', 'clear'].includes(args[0]) && error.code === 1 && !stderr) return resolve();
         return reject(new McpLifecycleError('SECURE_STORE_ERROR'));
       }
@@ -33,9 +33,7 @@ function runHelper(file, args, input) {
   });
 }
 
-export async function secureStore(action, account, {
-  platform = process.platform, environment = process.env, home = homedir(), run = runHelper,
-} = {}, token) {
+export async function secureStore(action, account, { platform = process.platform, environment = process.env, home = homedir(), run = runHelper } = {}, token) {
   if (!validAccount(account)) throw new McpLifecycleError('SECURE_STORE_ERROR');
   if (platform === 'linux') {
     const attributes = ['service', service, 'account', account];
@@ -47,16 +45,14 @@ export async function secureStore(action, account, {
     return;
   }
   if (platform === 'darwin') {
-    const file = '/usr/bin/security';
     if (action === 'store') {
       // Interactive mode keeps the password out of argv; -X accepts only hex data.
-      const hex = Buffer.from(token).toString('hex');
-      const input = `add-generic-password -U -s ${service} -a ${account} -X ${hex}\n`;
+      const input = `add-generic-password -U -s ${service} -a ${account} -X ${Buffer.from(token).toString('hex')}\n`;
       if (input.length >= 4096) throw new McpLifecycleError('SECURE_STORE_ERROR');
-      return run(file, ['-i'], input);
+      return run(security, ['-i'], input);
     }
     const command = action === 'clear' ? ['delete-generic-password'] : ['find-generic-password', '-w'];
-    return run(file, [...command, '-s', service, '-a', account]);
+    return run(security, [...command, '-s', service, '-a', account]);
   }
   if (platform === 'win32') {
     if (invalidRoot(environment, platform)) throw new McpLifecycleError('INVALID_STORE_PATH');
@@ -73,10 +69,7 @@ export async function secureStore(action, account, {
     const decrypt = "$ErrorActionPreference='Stop'; $s=ConvertTo-SecureString -String ([Console]::In.ReadToEnd()); [Net.NetworkCredential]::new('', $s).Password";
     let encrypted;
     try { encrypted = readFileSync(path, 'utf8'); }
-    catch (error) {
-      if (error.code === 'ENOENT') return;
-      throw error;
-    }
+    catch (error) { if (error.code === 'ENOENT') return; throw error; }
     return run(file, [...args, decrypt], encrypted);
   }
   throw new McpLifecycleError('SECURE_STORE_ERROR');
