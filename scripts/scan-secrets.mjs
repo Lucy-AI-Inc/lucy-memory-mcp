@@ -18,7 +18,7 @@ export const FORBIDDEN = [
   /\bglpat-[A-Za-z0-9_-]{20,}\b/,
   /\bAIza[0-9A-Za-z_-]{35}\b/,
   /BEGIN (?:RSA |OPENSSH |EC |ENCRYPTED )?PRIVATE KEY/,
-  /\bsupabase[_-]?service[_-]?role\b/i,
+  /service[_-]?role\b/i,
 ];
 
 const SKIP_DIRS = new Set(['node_modules', '.git', 'coverage', 'dist']);

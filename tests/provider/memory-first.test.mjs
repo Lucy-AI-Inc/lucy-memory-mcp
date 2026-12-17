@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { AgentMemoryClient } from '../../src/client/client.mjs';
 import { formatRecallContext, isDurableEvent, LucyMemoryFirstProvider, shouldRecall } from '../../src/provider/memory-first.mjs';
-import { sampleGithubFineGrainedToken, sampleOpenaiProjectKey, sampleSlackToken } from '../safety/secret-samples.mjs';
+import { sampleFineGrainedRepoToken, sampleAiProjectKey, sampleChatToken } from '../safety/secret-samples.mjs';
 
 test('provider recalls only when the prompt is memory-relevant', async () => {
   const calls = [];
@@ -29,7 +29,7 @@ test('provider never sends a secret-bearing recall query', async () => {
   });
 
   const result = await provider.beforeResponse({
-    prompt: `remember my preferred API credential ${sampleOpenaiProjectKey()}`,
+    prompt: `remember my preferred API credential ${sampleAiProjectKey()}`,
     scope: { kind: 'user' },
   });
 
@@ -50,7 +50,7 @@ test('provider screens proposal justification and all serialized outbound text',
     content: 'Ada',
     key: 'profile.name',
     kind: 'fact',
-    justification: `User supplied ${sampleGithubFineGrainedToken()}`,
+    justification: `User supplied ${sampleFineGrainedRepoToken()}`,
     idempotency_key: '3f806330-7a22-5474-9302-63b483d90e3e',
   };
   const provider = new LucyMemoryFirstProvider({
@@ -86,7 +86,7 @@ test('provider never sends secret-bearing proposal provenance', async () => {
       kind: 'fact',
       justification: 'User stated their preferred name.',
       idempotency_key: 'f59d7272-d4db-5675-aed9-4521a7269b48',
-      source_ref: `support transcript ${sampleSlackToken()}`,
+      source_ref: `support transcript ${sampleChatToken()}`,
     },
     scope: { kind: 'user' },
   });
