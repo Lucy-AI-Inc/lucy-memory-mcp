@@ -8,7 +8,7 @@
   "relations": [],
   "requested": {
     "expected_version": 1,
-    "key": "architecture.database",
+    "key": "style.indentation",
     "kind": "decision",
     "memory_id": "mem_123",
     "scope": {

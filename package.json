@@ -76,7 +76,6 @@
     }
   },
   "scripts": {
-    "cert:private-beta": "node scripts/private-beta-certify.mjs",
     "check:full": "npm test && npm run test:types && npm run validate && npm run verify:hashes && npm run scan:secrets && npm audit --audit-level=moderate && npm pack --dry-run",
     "hashes": "node scripts/generate-hashes.mjs --write",
     "test": "node --test",
@@ -85,7 +84,6 @@
     "test:e2e": "node --test tests/e2e/wave4-isolated-e2e.test.mjs",
     "test:adversarial": "node --test tests/adversarial/hosted-mcp-adversarial.test.mjs",
     "test:package": "node --test tests/package/package-contents.test.mjs",
-    "drill:hosted-mcp": "node scripts/hosted-mcp-drill.mjs",
     "test:types": "tsc --noEmit -p tests/types/tsconfig.json",
     "validate": "npm run validate:contract && npm run validate:schemas",
     "validate:contract": "node scripts/validate-contract.mjs",

@@ -14,7 +14,7 @@ const PATTERNS = [
   /\bAIza[0-9A-Za-z_-]{35}\b/,
   /-----BEGIN (?:RSA |EC |OPENSSH |ENCRYPTED )?PRIVATE KEY-----/,
   /\bsk_live_[A-Za-z0-9]{16,}\b/,
-  /\bsupabase[_-]?service[_-]?role\b/i,
+  /\b[a-z0-9]+[_-]?service[_-]?role\b/i,
 ];
 
 export function detectSecret(text) {

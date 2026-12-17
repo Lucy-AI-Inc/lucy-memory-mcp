@@ -1,26 +1,24 @@
 # HTTP API and transport
 
-Lucy Memory MCP uses Agent Memory HTTP v1 behind the stdio server.
+## Streamable HTTP
 
-## Base URL
+Select Streamable HTTP in your MCP client and enter the full HTTPS MCP endpoint supplied to you, including `/mcp`. Use the client's sign-in flow when prompted. Do not use `LUCY_MEMORY_BASE_URL` or forward your stdio token to this endpoint.
 
-Configure a Lucy deployment base URL, for example:
+MCP clients send JSON-RPC messages with `POST /mcp`, `Content-Type: application/json`, and `Accept: application/json, text/event-stream`. After initialization, check that `tools/list` returns the [three Lucy tools](tool-reference.md).
+
+## Lucy API base URL
+
+For stdio and the SDK, set `LUCY_MEMORY_BASE_URL` or `baseUrl` to the Lucy API base URL, for example:
 
 ```text
 https://www.trylucy.ai
-```
-
-The transport appends:
-
-```text
-/api/lucy/agent-memory/v1
 ```
 
 The base URL must use HTTPS. Trailing slashes are normalized. Cleartext HTTP is refused unless it targets loopback and the development-only opt-in described below is explicit.
 
 ## Authentication
 
-Every request sends:
+The built-in transport sends:
 
 ```http
 Authorization: Bearer <Lucy credential>
@@ -28,14 +26,6 @@ Accept: application/json
 ```
 
 The credential determines tenant, actor, user, workspace, and project authority on Lucy. The client does not send tenant or account IDs.
-
-## Routes
-
-| Client operation | Method | Route |
-|---|---|---|
-| `recall` | POST | `/api/lucy/agent-memory/v1/recall` |
-| `propose` | POST | `/api/lucy/agent-memory/v1/proposals` |
-| `proposal-status` | GET | `/api/lucy/agent-memory/v1/proposals/{proposal_id}` |
 
 Proposal POST requests also send:
 
@@ -95,7 +85,7 @@ The built-in HTTP transport retries only `memory_propose` on:
 - 503
 - 504
 
-`memory_recall` and `memory_proposal_status` do not auto-retry those statuses. A lost or ambiguous response after charge would otherwise create a new random billing identity and double-charge.
+`memory_recall` and `memory_proposal_status` do not auto-retry those statuses. Repeating either call after a lost response may consume another credit.
 
 Propose retry is safe because the proposal `idempotency_key` is sent as `Idempotency-Key`.
 
@@ -112,59 +102,6 @@ Defaults:
 If the header is missing or invalid, the transport does not invent a delay. Valid delays are capped at 60000 ms, and retry waits stop immediately when the request `AbortSignal` is aborted.
 
 Retries do not replace idempotency. Every durable proposal still needs a UUID `idempotency_key`.
-
-## MCP admission and shared limiter contract
-
-The MCP `tools/call` boundary supports three independent controls:
-
-- `maxBodyBytes`: UTF-8 bytes of the canonical, stable JSON serialization of tool arguments;
-- `maxConcurrentPerTask`: an immediate per-server/task in-flight cap (requests shed rather than queue);
-- an injected shared authority for distributed subject/workspace/client limits.
-
-Stdio deployments may set `LUCY_MEMORY_MAX_BODY_BYTES`,
-`LUCY_MEMORY_MAX_CONCURRENT_PER_TASK`, and `LUCY_MEMORY_ADMISSION_MODULE`.
-No production beta ceiling is supplied by this package: deployment owners set measured ceilings after the
-beta certification harness establishes actual QPS, latency, error, and spend characteristics.
-
-An admission module exports `createAdmission` (or a default factory) returning:
-
-```js
-{
-  admission: {
-    authority: {
-      async acquire({ source, operation, subject, workspace, client, task, ceilings }) {
-        return { allowed: true, lease: 'opaque-lease' };
-        // Or: { allowed: false, retryAfterMs: 250 }
-      },
-      async release(lease) {}
-    },
-    context: { subject, workspace, client, task },
-    ceilings
-  },
-  onOperabilityEvent({
-    source, event, operation, tool, outcome, duration_ms, error_code, throttled
-  }) {}
-}
-```
-
-The authority is the shared contract for MCP and the frontend/product API counterpart. Both must derive
-trusted subject, workspace, and client dimensions from authenticated hosting context, use the same shared
-backend, and atomically admit against configured ceilings. The MCP runtime never substitutes a process map.
-Authority errors and malformed decisions fail closed before Agent Memory is called. Accepted decisions must
-return an opaque lease, which is released after the call. Rejections return stable `rate_limit`/429 semantics
-with optional `retry_after` milliseconds. The MCP layer never retries an admission rejection or Agent Memory
-call; only the existing idempotent proposal transport retry discipline applies.
-
-Operability events are intentionally low-cardinality: `source: "mcp"`, `event: "tool"`, operation/tool
-identity, `outcome: "success" | "error"`, and duration. Admission failures add only the allowlisted
-`error_code` values `payload_too_large`, `rate_limit`, or `admission_unavailable`; only `rate_limit` adds
-`throttled: true`. This lets dashboards separate MCP Agent Memory QPS/latency/errors and 429s from chat
-without recording memory content, keys, subjects, workspaces, request IDs, or exception text. Observer
-exceptions and rejected promises are isolated from request behavior.
-
-`maxBodyBytes` protects canonical tool arguments. Hosted ingress must additionally enforce a raw request-body
-limit before parsing. WAF/edge rules, shared authority deployment, and hosted wiring remain blocked on
-LUC-1071; these source hooks do not claim deployed infrastructure.
 
 ## Timeout and abort
 
@@ -261,7 +198,3 @@ The returned transport function must resolve to:
 ```
 
 Set exactly one transport source. Configuring both or neither fails closed.
-
-## Direct database access is forbidden
-
-The MCP runtime and SDK must not use Supabase or another database as an alternate authority. All governed durable memory flows through Lucy Agent Memory HTTP v1.

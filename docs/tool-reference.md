@@ -24,12 +24,12 @@ Recall approved, active Lucy memory.
 
 ```json
 {
-  "query": "approved project database decision",
+  "query": "indentation",
   "scope": {
     "kind": "project",
     "id": "project_abc"
   },
-  "keys": ["architecture.database"],
+  "keys": ["style.indentation"],
   "kinds": ["decision"],
   "limit": 3
 }
@@ -62,20 +62,20 @@ Request limit: 8192 UTF-8 bytes.
       "schema_version": "1",
       "id": "mem_123",
       "version": 1,
-      "key": "architecture.database",
+      "key": "style.indentation",
       "kind": "decision",
       "scope": {
         "kind": "project",
         "id": "project_abc"
       },
-      "content": "PostgreSQL is canonical.",
+      "content": "Use tabs for indentation.",
       "status": "active",
       "receipt": {
         "schema_version": "1",
         "id": "rcpt_123_v1",
         "memory_id": "mem_123",
         "memory_version": 1,
-        "key": "architecture.database",
+        "key": "style.indentation",
         "kind": "decision",
         "scope": {
           "kind": "project",
@@ -116,15 +116,15 @@ Create a governed proposal. Success can be pending, approved, rejected, expired,
 ```json
 {
   "operation": "create",
-  "key": "architecture.database",
+  "key": "style.indentation",
   "kind": "decision",
   "scope": {
     "kind": "project",
     "id": "project_abc"
   },
-  "content": "PostgreSQL is canonical.",
+  "content": "Use tabs for indentation.",
   "justification": "The project owner approved the decision.",
-  "source_ref": "conversation:architecture-review",
+  "source_ref": "conversation:style-review",
   "idempotency_key": "123e4567-e89b-42d3-a456-426614174001"
 }
 ```
@@ -141,14 +141,14 @@ Create must not include:
   "operation": "replace",
   "memory_id": "mem_123",
   "expected_version": 1,
-  "key": "architecture.database",
+  "key": "style.indentation",
   "scope": {
     "kind": "project",
     "id": "project_abc"
   },
-  "content": "PostgreSQL 18 is canonical.",
-  "justification": "The approved architecture decision was updated.",
-  "source_ref": "conversation:architecture-review-2",
+  "content": "Use two spaces for indentation.",
+  "justification": "The project owner updated the style guide.",
+  "source_ref": "conversation:style-review-2",
   "idempotency_key": "123e4567-e89b-42d3-a456-426614174002"
 }
 ```
@@ -176,7 +176,7 @@ Replace must not include `kind`. The existing memory kind is retained.
   "operation": "create",
   "status": "pending",
   "requested": {
-    "key": "architecture.database",
+    "key": "style.indentation",
     "kind": "decision",
     "scope": {
       "kind": "project",

@@ -1,12 +1,12 @@
-export function sampleAwsKey() {
+export function sampleCloudAccessKey() {
   return ['AKI', 'A'].join('') + 'A'.repeat(16);
 }
 
-export function sampleGithubToken() {
+export function sampleRepoToken() {
   return ['ghp', '_'].join('') + 'a'.repeat(36);
 }
 
-export function sampleGithubFineGrainedToken() {
+export function sampleFineGrainedRepoToken() {
   return ['github', '_pat_', 'a'.repeat(32)].join('');
 }
 
@@ -18,43 +18,44 @@ export function samplePem() {
   return ['-----BEGIN', ' PRIVATE KEY-----'].join('');
 }
 
-export function sampleStripeLive() {
+export function samplePaymentLiveKey() {
   return ['sk', '_live_'].join('') + 'a'.repeat(16);
 }
 
-export function sampleSupabaseRole() {
-  return ['supabase', '_service_role'].join('');
+export function sampleServiceRoleKeys() {
+  const separators = ['_', '-', ''];
+  return separators.flatMap((first) => separators.map((second) => `example${first}service${second}role`));
 }
 
-export function sampleOpenaiKey() {
+export function sampleAiKeyA() {
   return ['sk', '-', 'a'.repeat(20)].join('');
 }
 
-export function sampleOpenaiProjectKey() {
+export function sampleAiProjectKey() {
   return ['sk', '-proj-', 'a'.repeat(24)].join('');
 }
 
-export function sampleAnthropicKey() {
+export function sampleAiKeyB() {
   return ['sk', '-ant-api03-', 'a'.repeat(32)].join('');
 }
 
-export function sampleOpenRouterKey() {
+export function sampleRouterKey() {
   return ['sk', '-or-v1-', 'a'.repeat(32)].join('');
 }
 
-export function sampleSlackToken() {
+export function sampleChatToken() {
   return ['xox', 'b-', '1'.repeat(12), '-', 'a'.repeat(24)].join('');
 }
 
-export function sampleSlackAppToken() {
+export function sampleChatAppToken() {
   return ['xapp', '-1-', 'a'.repeat(32)].join('');
 }
 
-export function sampleNpmToken() {
+export function sampleRegistryToken() {
   return ['npm', '_', 'a'.repeat(32)].join('');
 }
 
-export function sampleGoogleApiKey() {
+export function sampleCloudApiKey() {
   return ['AI', 'za', 'a'.repeat(35)].join('');
 }
 

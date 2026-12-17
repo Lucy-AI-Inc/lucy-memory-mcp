@@ -613,7 +613,7 @@ test('transient MCP errors are retryable only for idempotency-key-backed proposa
   }
 });
 
-test('MCP tools expose only bounded schema-valid backend error request IDs', async (t) => {
+test('MCP tools expose only bounded schema-valid Lucy API error request IDs', async (t) => {
   const validId = 'req_backend-error_123';
   const unsafeIds = [
     [undefined, true],
@@ -625,7 +625,7 @@ test('MCP tools expose only bounded schema-valid backend error request IDs', asy
 
   const valid = await inMemoryHarness(t, async () => response({
     schema_version: '1', request_id: validId,
-    error: { code: 'forbidden', message: 'private backend message', retryable: false },
+    error: { code: 'forbidden', message: 'private API message', retryable: false },
   }, 403));
   const validResult = await valid.callTool({ name: 'memory_recall', arguments: recallRequest() });
   assert.equal(validResult.isError, true);
@@ -636,13 +636,13 @@ test('MCP tools expose only bounded schema-valid backend error request IDs', asy
     status: 403,
     request_id: validId,
   });
-  assert.doesNotMatch(validResult.content[0].text, /private backend message/);
+  assert.doesNotMatch(validResult.content[0].text, /private API message/);
 
   for (const [requestId, envelopeIsMalformed] of unsafeIds) {
     const client = await inMemoryHarness(t, async () => {
       const body = {
         schema_version: '1',
-        error: { code: 'forbidden', message: 'private backend message', retryable: false },
+        error: { code: 'forbidden', message: 'private API message', retryable: false },
       };
       if (requestId !== undefined) body.request_id = requestId;
       return response(body, 403);
@@ -656,7 +656,7 @@ test('MCP tools expose only bounded schema-valid backend error request IDs', asy
       status: envelopeIsMalformed ? null : 403,
     });
     assert.equal('request_id' in errorPayload(result), false);
-    assert.doesNotMatch(result.content[0].text, /private backend message|not_a_request_id|control|req_safe|a{32}/);
+    assert.doesNotMatch(result.content[0].text, /private API message|not_a_request_id|control|req_safe|a{32}/);
   }
 });
 
@@ -943,7 +943,7 @@ test('tool annotations are deeply immutable across server instances', async (t) 
 test('safe MCP errors permit retries only for idempotent proposals and validate status without exposing hostile metadata', () => {
   const hostile = new AgentMemoryError('token=EXAMPLE_NOT_A_SECRET', {
     code: 'timeout',
-    status: 'postgresql://example@invalid.example',
+    status: 'https://example@invalid.example',
     retryable: 'Authorization: Bearer EXAMPL...CRET',
   });
   assert.deepEqual(safeMcpError(hostile, 'memory_propose'), {
@@ -998,7 +998,7 @@ test('startup failures emit only deterministic diagnostics and never contaminate
   assert.deepEqual(exits, [1]);
   assert.equal(Buffer.concat(stdoutChunks).length, 0);
   assert.equal(diagnostics.join(''), 'TRANSPORT_LOAD_ERROR: Lucy Memory MCP transport could not be loaded.\n');
-  assert.doesNotMatch(diagnostics.join(''), /bearer|api[_-]?key|authorization|postgres|\/home\/private/i);
+  assert.doesNotMatch(diagnostics.join(''), /bearer|api[_-]?key|authorization|invalid\.example|\/example\/private/i);
 
   const admissionDiagnostics = [];
   const admissionExits = [];
@@ -1035,13 +1035,13 @@ test('startup failures emit only deterministic diagnostics and never contaminate
   const startupDiagnostics = [];
   const startupExits = [];
   await main({
-    runtimeFactory: async () => { throw new Error('Authorization: Bearer EXAMPLE_NOT_A_SECRET postgresql://example@invalid.example /example/private'); },
+    runtimeFactory: async () => { throw new Error('Authorization: Bearer EXAMPLE_NOT_A_SECRET https://example@invalid.example /example/private'); },
     stderr: { write: (value) => { startupDiagnostics.push(String(value)); return true; } },
     exit: (code) => startupExits.push(code),
   });
   assert.deepEqual(startupExits, [1]);
   assert.equal(startupDiagnostics.join(''), 'STARTUP_ERROR: Lucy Memory MCP could not start.\n');
-  assert.doesNotMatch(startupDiagnostics.join(''), /bearer|postgres|\/example\/private/i);
+  assert.doesNotMatch(startupDiagnostics.join(''), /bearer|invalid\.example|\/example\/private/i);
 });
 
 test('shutdown is idempotent, exits zero on success, and safely fails nonzero', async () => {
@@ -1059,14 +1059,14 @@ test('shutdown is idempotent, exits zero on success, and safely fails nonzero', 
   const diagnostics = [];
   const failureCodes = [];
   const failure = createShutdownController({
-    close: async () => { throw new Error('Authorization: Bearer EXAMPLE_NOT_A_SECRET /example/private postgresql://invalid.example'); },
+    close: async () => { throw new Error('Authorization: Bearer EXAMPLE_NOT_A_SECRET /example/private https://invalid.example'); },
     writeDiagnostic: (value) => diagnostics.push(value),
     setExitCode: (code) => failureCodes.push(code),
   });
   assert.equal(await failure(), false);
   assert.deepEqual(failureCodes, [1]);
   assert.equal(diagnostics.join(''), 'SHUTDOWN_ERROR: Lucy Memory MCP could not shut down cleanly.\n');
-  assert.doesNotMatch(diagnostics.join(''), /bearer|\/example\/private|postgres/i);
+  assert.doesNotMatch(diagnostics.join(''), /bearer|\/example\/private|invalid\.example/i);
 });
 
 test('SIGINT and SIGTERM share one idempotent graceful shutdown', async () => {

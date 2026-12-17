@@ -126,7 +126,7 @@ test('v1 recall binds the optional memory_id to the receipt', () => {
   assert.throws(() => api.validateRecallResponse(body), MalformedResponseError);
 });
 
-test('canonical recall accepts backend-ranked semantic matches', async () => {
+test('canonical recall accepts semantic matches ranked by the Lucy API', async () => {
   const response = { ...canonicalRecall(), results: [{ ...canonicalRecall().results[0], content: 'The user likes coconut icecream.' }] };
   const request = requestJson({ scope: USER, query: 'favorite frozen dessert', keys: ['profile.name'], kinds: ['fact'], limit: 1 });
   assert.deepEqual(await makeClient(async () => reply(response)).recallCanonical(request), response);
@@ -245,11 +245,11 @@ const mappings = [
 ];
 for (const [status, code, ErrorType, operation] of mappings) {
   test(`maps ${status} ${code} for ${operation}`, async () => {
-    const backendMessage = `private backend diagnostic for ${code}`;
+    const apiMessage = `private API diagnostic for ${code}`;
     const client = makeClient(async () => reply(errorEnvelope(
       code,
       code === 'service_unavailable' || code === 'billing_unavailable',
-      backendMessage,
+      apiMessage,
     ), status));
     const action = operation === 'propose' ? client.propose(requestJson(create()))
       : operation === 'proposal-status' ? client.proposalStatus(requestJson({ proposal_id: 'proposal_missing' }))
@@ -257,7 +257,7 @@ for (const [status, code, ErrorType, operation] of mappings) {
     await assert.rejects(action, (error) => {
       assert.ok(error instanceof ErrorType);
       assert.equal(error.message, new ErrorType().message);
-      assert.doesNotMatch(String(error), /private backend diagnostic/);
+      assert.doesNotMatch(String(error), /private API diagnostic/);
       assert.equal(error.details.lucyCode, code);
       return true;
     });
@@ -281,7 +281,7 @@ test('malformed error envelopes fail closed instead of being trusted', async () 
   await assert.rejects(client.recall(requestJson({ scope: USER, query: 'x' })), MalformedResponseError);
 });
 
-test('preserves only bounded public backend error request IDs in SDK error details', async () => {
+test('preserves only bounded public Lucy API error request IDs in SDK error details', async () => {
   const validId = 'req_backend-error_123';
   const correlated = makeClient(async () => reply({
     ...errorEnvelope('forbidden'), request_id: validId,
@@ -304,7 +304,7 @@ test('preserves only bounded public backend error request IDs in SDK error detai
   });
 });
 
-test('missing or malformed backend error request IDs, including terminal controls, remain malformed-response failures', async () => {
+test('missing or malformed Lucy API error request IDs, including terminal controls, remain malformed-response failures', async () => {
   const errorBodies = [
     (() => { const { request_id: _requestId, ...body } = errorEnvelope('forbidden'); return body; })(),
     { ...errorEnvelope('forbidden'), request_id: 'not_a_request_id' },
