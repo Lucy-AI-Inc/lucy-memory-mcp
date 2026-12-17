@@ -22,8 +22,9 @@ export function samplePaymentLiveKey() {
   return ['sk', '_live_'].join('') + 'a'.repeat(16);
 }
 
-export function sampleServiceRoleKey() {
-  return ['example', '_service', '_role'].join('');
+export function sampleServiceRoleKeys() {
+  const separators = ['_', '-', ''];
+  return separators.flatMap((first) => separators.map((second) => `example${first}service${second}role`));
 }
 
 export function sampleAiKeyA() {

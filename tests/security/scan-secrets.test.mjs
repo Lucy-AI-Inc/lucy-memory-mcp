@@ -14,7 +14,7 @@ import {
   samplePem,
   sampleChatAppToken,
   samplePaymentLiveKey,
-  sampleServiceRoleKey,
+  sampleServiceRoleKeys,
 } from '../safety/secret-samples.mjs';
 
 test('repository scanner fails on real-looking secrets even under tests/ and fixtures/', () => {
@@ -29,7 +29,7 @@ test('repository scanner fails on real-looking secrets even under tests/ and fix
     writeFileSync(join(fixturesDir, 'jwt.txt'), sampleJwt());
     writeFileSync(join(fixturesDir, 'pem.txt'), samplePem());
     writeFileSync(join(testsDir, 'live-key.txt'), samplePaymentLiveKey());
-    writeFileSync(join(fixturesDir, 'role-key.txt'), sampleServiceRoleKey());
+    writeFileSync(join(fixturesDir, 'role-key.txt'), sampleServiceRoleKeys()[0]);
     const hits = scanTree(root);
     assert.ok(hits.some((hit) => hit.includes('tests/nested/access-key.txt')));
     assert.ok(hits.some((hit) => hit.includes('tests/nested/repo-token.txt')));
@@ -66,8 +66,10 @@ test('constructed samples match scanner signatures while ordinary text does not'
   assert.ok(findSecretHits(sampleJwt()).length > 0);
   assert.ok(findSecretHits(samplePem()).length > 0);
   assert.ok(findSecretHits(samplePaymentLiveKey()).length > 0);
-  assert.ok(findSecretHits(sampleServiceRoleKey()).length > 0);
-  assert.ok(findSecretHits(sampleServiceRoleKey().replaceAll('_', '-')).length > 0);
+  for (const key of sampleServiceRoleKeys()) {
+    assert.ok(findSecretHits(key).length > 0, key);
+    assert.ok(findSecretHits(key.toUpperCase()).length > 0, key);
+  }
   assert.ok(findSecretHits(`sk-${'proj-'}${'A'.repeat(24)}`).length > 0);
   assert.ok(findSecretHits(`github_${'pat_'}${'A'.repeat(30)}`).length > 0);
   assert.ok(findSecretHits(`xox${'b-'}${'A'.repeat(24)}`).length > 0);

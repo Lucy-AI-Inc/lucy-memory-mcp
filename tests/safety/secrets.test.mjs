@@ -16,7 +16,7 @@ import {
   samplePem,
   sampleChatToken,
   sampleChatAppToken,
-  sampleServiceRoleKey,
+  sampleServiceRoleKeys,
 } from './secret-samples.mjs';
 
 test('secret detector catches constructed credentials and ignores ordinary text', () => {
@@ -35,8 +35,10 @@ test('secret detector catches constructed credentials and ignores ordinary text'
   assert.equal(detectSecret(sampleRegistryToken()), true);
   assert.equal(detectSecret(sampleCloudApiKey()), true);
   assert.equal(detectSecret(sampleCloudAccessKey()), true);
-  assert.equal(detectSecret(sampleServiceRoleKey()), true);
-  assert.equal(detectSecret(sampleServiceRoleKey().replaceAll('_', '-')), true);
+  for (const key of sampleServiceRoleKeys()) {
+    assert.equal(detectSecret(key), true, key);
+    assert.equal(detectSecret(key.toUpperCase()), true, key);
+  }
   assert.equal(detectSecret(samplePem()), true);
   assert.equal(detectSecret('service-role credentials'), false);
   assert.equal(detectSecret('Remember the service_role naming convention.'), false);
