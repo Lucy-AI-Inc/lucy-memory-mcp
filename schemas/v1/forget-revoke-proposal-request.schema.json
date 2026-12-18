@@ -14,10 +14,14 @@
       "type": "string"
     },
     "key": {
-      "$ref": "https://schemas.trylucy.ai/agent-memory/v1/common.schema.json#/$defs/key"
+      "$ref": "https://schemas.trylucy.ai/agent-memory/v1/common.schema.json#/$defs/key",
+      "pattern": "^[a-z](?:[a-z0-9]|[._-](?=[a-z0-9])){0,127}(?![\\s\\S])",
+      "type": "string"
     },
     "memory_id": {
-      "$ref": "https://schemas.trylucy.ai/agent-memory/v1/common.schema.json#/$defs/memoryId"
+      "$ref": "https://schemas.trylucy.ai/agent-memory/v1/common.schema.json#/$defs/memoryId",
+      "pattern": "^mem_[A-Za-z0-9_-]+(?![\\s\\S])",
+      "type": "string"
     },
     "operation": {
       "enum": ["forget", "revoke"]

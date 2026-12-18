@@ -18,7 +18,7 @@ The server exposes exactly three tools:
 | Tool | What it does | Required permission |
 |---|---|---|
 | `memory_recall` | Returns approved, active memory that matches a query and scope | `memory:read` |
-| `memory_propose` | Proposes a new memory or a versioned replacement | `memory:propose` |
+| `memory_propose` | Proposes to create, replace, forget, or revoke a memory | `memory:propose` |
 | `memory_proposal_status` | Returns the current state and approved result of a proposal | `memory:read` |
 
 There is no direct `memory:write` tool and no MCP tool for approval, deletion, restoration, or other administrative actions. Tenant and account authority come from the Lucy credential; clients do not submit tenant or account IDs.

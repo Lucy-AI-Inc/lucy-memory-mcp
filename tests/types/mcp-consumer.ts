@@ -54,8 +54,7 @@ for (const response of [await canonical, await v1]) {
 }
 // @ts-expect-error canonical results may omit memory_id
 const canonicalId: string = (await canonical).results[0].memory_id;
-// @ts-expect-error canonical memory_id requires a non-null version
-const unversioned: CanonicalRecallResult = { ...(await canonical).results[0], version: null, memory_id: 'mem_1' };
+interface ExtendedCanonicalRecallResult extends CanonicalRecallResult { localTag?: string }
 // @ts-expect-error v1 results may omit memory_id
 const v1Id: string = (await v1).results[0].memory_id;
 

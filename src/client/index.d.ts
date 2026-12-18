@@ -74,8 +74,10 @@ export interface CanonicalProvenance {
   canonical_payload_hash: string | null;
   written_at: string;
 }
-export type CanonicalRecallResult = {
+export interface CanonicalRecallResult {
   record_id: string;
+  memory_id?: `mem_${string}`;
+  version: number | null;
   key: string | null;
   kind: string;
   scope: MemoryScope;
@@ -86,7 +88,7 @@ export type CanonicalRecallResult = {
   approval_status: CanonicalApprovalStatus;
   provenance: CanonicalProvenance;
   score?: number;
-} & ({ version: number; memory_id?: `mem_${string}` } | { version: null; memory_id?: never });
+}
 export interface CanonicalRecallResponse {
   schema_version: 'canonical-recall-1';
   request_id: `req_${string}`;
