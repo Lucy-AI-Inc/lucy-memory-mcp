@@ -111,8 +111,11 @@ export function validateProposalRequest(request) {
     if (Object.hasOwn(request, 'record_id') === Object.hasOwn(request, 'memory_id')) {
       throw new ValidationFailureError('Provide exactly one of record_id or memory_id.');
     }
-    if (Object.hasOwn(request, 'record_id')) bounded(request.record_id, 'record_id', { max: 256 });
-    else if (typeof request.memory_id !== 'string' || !MEMORY.test(request.memory_id)) throw new ValidationFailureError('memory_id must be valid.');
+    if (Object.hasOwn(request, 'record_id')) {
+      if (typeof request.record_id !== 'string' || request.record_id.length > 256 || !/^\S+$/.test(request.record_id)) {
+        throw new ValidationFailureError('record_id must be a non-empty string without whitespace, at most 256 UTF-16 code units.');
+      }
+    } else if (typeof request.memory_id !== 'string' || !MEMORY.test(request.memory_id)) throw new ValidationFailureError('memory_id must be valid.');
   } else throw new ValidationFailureError('operation must be create, replace, forget or revoke.');
   return request;
 }

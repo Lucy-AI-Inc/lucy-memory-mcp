@@ -105,6 +105,18 @@ test('canonical recall validates public identity and positive versions', async (
   await assert.rejects(client.recallCanonical(request), MalformedResponseError);
 });
 
+test('forget and revoke require record_id without whitespace and at most 256 UTF-16 code units', () => {
+  const { key, scope, justification, idempotency_key } = create();
+  const limit = '\u{1F600}'.repeat(128);
+  for (const operation of ['forget', 'revoke']) {
+    const request = { operation, key, scope, justification, idempotency_key };
+    assert.equal(api.validateProposalRequest({ ...request, record_id: limit }).record_id, limit);
+    for (const record_id of ['   ', 'rec 1', `${limit}a`]) {
+      assert.throws(() => api.validateProposalRequest({ ...request, record_id }), ValidationFailureError);
+    }
+  }
+});
+
 test('approved forget and revoke require the next memory version', () => {
   for (const operation of ['forget', 'revoke']) {
     const body = fixture('positive/proposal-approved');

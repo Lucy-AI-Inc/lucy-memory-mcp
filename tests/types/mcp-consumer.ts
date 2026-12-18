@@ -4,6 +4,7 @@ import {
   createLucyHttpTransport,
   type AgentMemoryTransport,
   type CanonicalRecallResponse,
+  type ForgetRevokeProposalRequest,
   type RecallRequest,
   type RecallResponse,
 } from '@trylucy/agent-memory';
@@ -37,16 +38,38 @@ const hostedClient = createHostedAgentMemoryClient({
   transport,
 });
 const recall: RecallRequest = { query: 'name', scope: { kind: 'user' } };
-const scored: RecallRequest = { ...recall, limit: 20, include_scores: true };
+const scored: RecallRequest = { ...recall, limit: 20, include_scores: true, include_identity: true };
 // @ts-expect-error include_scores must be boolean
 const invalid: RecallRequest = { ...recall, include_scores: 'true' };
+// @ts-expect-error include_identity must be boolean
+const invalidIdentity: RecallRequest = { ...recall, include_identity: 'true' };
 const canonical: Promise<CanonicalRecallResponse> = client.recallCanonical(JSON.stringify(scored));
 const v1: Promise<RecallResponse> = client.recall(JSON.stringify(scored));
 for (const response of [await canonical, await v1]) {
+  const memoryId: `mem_${string}` | undefined = response.results[0].memory_id;
   const score: number | undefined = response.results[0].score;
   // @ts-expect-error scores may be absent
   const required: number = response.results[0].score;
 }
+// @ts-expect-error canonical results may omit memory_id
+const canonicalId: string = (await canonical).results[0].memory_id;
+// @ts-expect-error v1 results may omit memory_id
+const v1Id: string = (await v1).results[0].memory_id;
+
+const targetless = { operation: 'forget', key: 'profile.name', scope: recall.scope, justification: 'Outdated', idempotency_key: '123e4567-e89b-42d3-a456-426614174000' } as const;
+const forget: ForgetRevokeProposalRequest = { ...targetless, record_id: 'rec_1' };
+const revoke: ForgetRevokeProposalRequest = { ...targetless, operation: 'revoke', memory_id: 'mem_1' };
+// @ts-expect-error targets are mutually exclusive
+const both: ForgetRevokeProposalRequest = { ...forget, memory_id: 'mem_1' };
+// @ts-expect-error a target is required
+const neither: ForgetRevokeProposalRequest = targetless;
+// @ts-expect-error forget cannot supply content
+const withContent: ForgetRevokeProposalRequest = { ...forget, content: 'Ada' };
+// @ts-expect-error revoke cannot supply kind
+const withKind: ForgetRevokeProposalRequest = { ...revoke, kind: 'fact' };
+// @ts-expect-error forget cannot supply expected_version
+const withVersion: ForgetRevokeProposalRequest = { ...forget, expected_version: 1 };
+
 const options: LucyMemoryMcpServerOptions = { client };
 const server: Promise<Server> = createLucyMemoryMcpServer(options);
 const tool: LucyMemoryToolName = LUCY_MEMORY_TOOL_NAMES[0];

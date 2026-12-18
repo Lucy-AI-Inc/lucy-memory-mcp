@@ -490,7 +490,7 @@ test('forget and revoke accept exactly one recall target in both MCP schema and 
       assert.equal(result.structuredContent.status, 'pending');
       assert.deepEqual(calls.at(-1), args);
     }
-    for (const invalid of [{}, { record_id, memory_id }, { record_id: '' }, { memory_id: record_id },
+    for (const invalid of [{}, { record_id, memory_id }, { record_id: '' }, { record_id: '   ' }, { record_id: 'rec 1' }, { memory_id: record_id },
       { record_id, content: 'new' }, { memory_id, expected_version: 1 }, { memory_id, kind: 'rule' }]) {
       const args = { ...base, ...invalid };
       assert.equal(validate(args), false);
@@ -515,6 +515,8 @@ test('forget status accepts the next version, rejects mismatched targets and map
   assert.equal(errorPayload(await propose({ ...args, memory_id: 'mem_other' })).code, 'malformed_response');
   upstream = errorResponse('conflict', 409);
   assert.equal(errorPayload(await propose(args)).code, 'lifecycle_conflict');
+  upstream = errorResponse('version_conflict', 409);
+  assert.equal(errorPayload(await propose(args)).code, 'version_conflict');
 });
 
 test('pinned 2026-07-28 client negotiates the modern era over stdio', async (t) => {

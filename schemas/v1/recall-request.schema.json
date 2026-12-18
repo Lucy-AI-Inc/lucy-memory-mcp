@@ -4,6 +4,8 @@
   "additionalProperties": false,
   "properties": {
     "include_identity": {
+      "default": false,
+      "description": "Add memory_id alongside version for governed Agent Memory results in either projection. Ordinary canonical results keep version: null and omit memory_id.",
       "type": "boolean"
     },
     "include_scores": {
