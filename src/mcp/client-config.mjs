@@ -149,6 +149,7 @@ function parseYaml(text) {
 export function editYaml(text, entry, account, platform) {
   const { document, root, servers, server } = parseYaml(text), edits = [], nl = text.includes('\r\n') ? '\r\n' : '\n';
   const finalNewline = !text || text.endsWith('\n');
+  const boundaries = new Map();
   let drop = [];
 
   // A compact mapping can start on the same line as its parent's ':'.
@@ -221,7 +222,7 @@ export function editYaml(text, entry, account, platform) {
       edits.push([start, end, comments.map((t) => ` ${t.source}${nl}${indent}  `).join('')]);
     } else {
       const from = blockStart(start), inline = from === start;
-      let keep = comments.map((t) => indent + t.source + nl).join('');
+      let keep = comments.map((t) => ' '.repeat(t.indent) + t.source + nl).join('');
       if (node === servers && node.items.length === 1) {
         if (inline) keep = '{}' + keep;
         else {
@@ -232,13 +233,8 @@ export function editYaml(text, entry, account, platform) {
       }
       if (inline && !keep && node === servers && text.startsWith(indent, end)) end += indent.length;
       else if (inline && text[end - 1] === '\n' && !keep.endsWith('\n')) keep += nl;
-      // Do not expose blank lines or an indented comment to a preceding block scalar.
-      const previous = YAML.isPair(kept) && blockTail(kept.value)?.srcToken;
-      if (!keep && previous?.type === 'block-scalar') {
-        const [gap, space] = /^(?:[ \t]*\r?\n)*([ \t]+(?=#))?/.exec(text.slice(end));
-        if (space || previous.props[0].source.includes('+')) end += gap.length;
-        if (space) keep = indent.slice(0, space.length);
-      }
+      const previous = YAML.isPair(kept) && blockTail(kept.value);
+      if (previous?.srcToken?.type === 'block-scalar') boundaries.set(kept.key.value, previous);
       edits.push([from, end, keep]);
     }
   }
@@ -293,9 +289,25 @@ export function editYaml(text, entry, account, platform) {
     }
   } else if (!entry) return text;
   else add(servers ?? root, servers ? { lucy: entry } : { mcp_servers: { lucy: entry } });
-  const output = applyEdits(text, edits);
+  let output = applyEdits(text, edits);
   if (output !== text) {
-    const after = parseYaml(output), expected = document.toJS() ?? {};
+    let after = parseYaml(output);
+    const fixes = [];
+    for (const [key, previous] of boundaries) {
+      const map = entry ? after.server.get('env') : after.servers;
+      const next = blockTail(map.get(key, true));
+      if (next?.srcToken?.type !== 'block-scalar' || next.value === previous.value) continue;
+      // Only adjust lines the scalar actually absorbed after removal.
+      const at = next.range[0] + (previous.range[1] - previous.range[0]);
+      const [gap, blanks, space] = /^((?:[ \t]*\r?\n)*)([ \t]+(?=#))?/.exec(output.slice(at, next.range[1]));
+      const keep = space && !previous.srcToken.props[0].source.includes('+') ? blanks : '';
+      fixes.push([at, at + gap.length, keep + (space ? ' '.repeat(map.srcToken.indent) : '')]);
+    }
+    if (fixes.length) {
+      output = applyEdits(output, fixes);
+      after = parseYaml(output);
+    }
+    const expected = document.toJS() ?? {};
     const hosts = expected.mcp_servers ??= {};
     if (entry) {
       const env = { ...hosts.lucy?.env, ...entry.env };

@@ -523,6 +523,21 @@ test('Hermes preserves YAML 1.1, document markers and block or flow siblings thr
     assert.equal(read(path), after);
   }
 });
+test('Hermes round-trips blank lines and comments after block scalars byte for byte', () => {
+  for (const nl of ['\n', '\r\n']) {
+    for (const style of ['|', '|-', '|+', '>', '>-', '>+']) {
+      const original = ['mcp_servers:', '  other:', `    note: ${style}`, '      hello', '', '    # keep', ''].join(nl);
+      const installed = editYaml(original, hermesEntry, account, 'linux');
+      const reinstalled = editYaml(installed, hermesEntry, account, 'linux');
+      assert.equal(editYaml(reinstalled, false, account, 'linux'), original);
+    }
+  }
+});
+test('Hermes preserves a non-colliding comment inside a removed server', () => {
+  const before = 'mcp_servers:\n  other:\n    note: |\n      hello\n';
+  const server = `  lucy:\n    # keep\n    env: ${JSON.stringify(markers)}\n`;
+  assert.equal(editYaml(before + server, false, account, 'linux'), before + '    # keep\n');
+});
 test('Hermes uninstall preserves all line breaks in a preceding keep-chomp scalar', () => {
   for (const nl of ['\n', '\r\n']) {
     const before = ['mcp_servers:', '  other:', '    note: |+', '      hello', '', ''].join(nl);
