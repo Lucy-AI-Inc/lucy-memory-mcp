@@ -295,12 +295,27 @@ export function editYaml(text, entry, account, platform) {
   else add(servers ?? root, servers ? { lucy: entry } : { mcp_servers: { lucy: entry } });
   let output = applyEdits(text, edits);
   if (output !== text) {
+    function sameSource(node, next) {
+      if (node.srcToken?.type !== next.srcToken?.type) return false;
+      if (node.srcToken?.type !== 'block-scalar') return node.srcToken?.source === next.srcToken?.source;
+      if (text.slice(node.range[0], node.range[1]) !== output.slice(next.range[0], next.range[1])) return false;
+      const before = blanks(text, node.range[1]), after = blanks(output, next.range[1]);
+      if (before === after) return true;
+      const header = node.srcToken.props[0].source;
+      if (header.includes('+') || !after.startsWith(before)) return false;
+      // PyYAML treats spaces beyond an explicit indent as content even outside the token.
+      const indicator = header.match(/\d/);
+      if (!indicator) return true;
+      const indent = node.srcToken.indent + Number(indicator[0]);
+      return after.slice(before.length).split(/\r?\n/).every((line) => line.length <= indent);
+    }
+
     let after = parseYaml(output);
     const fixes = [];
     for (const [key, previous] of boundaries) {
       const map = entry ? after.server.get('env') : after.servers;
       const next = blockTail(map.get(key, true));
-      if (next?.srcToken?.type !== 'block-scalar') continue;
+      if (next?.srcToken?.type !== 'block-scalar' || sameSource(previous, next)) continue;
       // Keep the original blank lines, removing only those exposed by the deletion.
       const at = next.range[0] + (blockEnd(previous, true) - previous.range[0]);
       const end = at + blanks(output, at).length;
@@ -320,7 +335,7 @@ export function editYaml(text, entry, account, platform) {
     } else delete hosts.lucy;
     if (!isDeepStrictEqual(expected, after.document.toJS())) throw invalid;
 
-    // Parsed values can hide numeric rounding and differences in block scalar chomping.
+    // Equal parsed values can hide changes to scalar spelling or chomping.
     function checkSources(node, next) {
       if (YAML.isMap(node)) {
         const pairs = new Map(next.items.map((pair) => [pair.key.value, pair]));
@@ -334,13 +349,7 @@ export function editYaml(text, entry, account, platform) {
         }
       } else if (YAML.isSeq(node)) {
         node.items.forEach((item, i) => checkSources(item, next.items[i]));
-      } else if (YAML.isScalar(node)) {
-        if ((typeof node.value === 'number' || typeof node.value === 'bigint') && node.source !== next.source) throw invalid;
-        if (node.srcToken?.type === 'block-scalar' || next?.srcToken?.type === 'block-scalar') {
-          if (text.slice(node.range[0], node.range[1]) !== output.slice(next.range[0], next.range[1])
-              || blanks(text, node.range[1]) !== blanks(output, next.range[1])) throw invalid;
-        }
-      }
+      } else if (YAML.isScalar(node) && !sameSource(node, next)) throw invalid;
     }
     checkSources(root, after.root);
   }

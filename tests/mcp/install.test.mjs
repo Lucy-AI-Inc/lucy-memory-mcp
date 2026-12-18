@@ -538,6 +538,15 @@ test('Hermes preserves a non-colliding comment inside a removed server', () => {
   const server = `  lucy:\n    # keep\n    env: ${JSON.stringify(markers)}\n`;
   assert.equal(editYaml(before + server, false, account, 'linux'), before + '    # keep\n');
 });
+test('Hermes uninstall keeps blank lines after strip- and clip-chomp scalars', () => {
+  for (const nl of ['\n', '\r\n']) {
+    for (const style of ['|-', '>-', '|', '>']) {
+      const before = ['mcp_servers:', '  other:', `    note: ${style}`, '      hello', ''].join(nl);
+      const after = ['', '# Display settings', 'theme: dark', ''].join(nl);
+      assert.equal(editYaml(before + `  lucy: ${managed}` + nl + after, false, account, 'linux'), before + after);
+    }
+  }
+});
 test('Hermes uninstall preserves all line breaks in a preceding keep-chomp scalar', () => {
   for (const nl of ['\n', '\r\n']) {
     const before = ['mcp_servers:', '  other:', '    note: |+', '      hello', '', ''].join(nl);
@@ -567,21 +576,24 @@ test('Hermes keeps blank lines and comments out of preceding block scalars on un
     }
   }
 });
-test('Hermes uninstall keeps whitespace-only lines out of empty explicitly indented scalars', () => {
+test('Hermes uninstall keeps whitespace-only content out of explicitly indented scalars', () => {
   for (const style of ['|2', '>2']) {
-    const before = `mcp_servers:\n  other:\n    env:\n      EXTRA: ${style}\n`;
-    const updated = editYaml(before + `  lucy: ${managed}\n         \n  last: {}\n`, false, account, 'linux');
-    assert.equal(updated, before + '  last: {}\n');
-    assert.equal(YAML.parse(updated).mcp_servers.other.env.EXTRA, '');
+    for (const content of ['', '          hello\n']) {
+      const before = `mcp_servers:\n  other:\n    env:\n      EXTRA: ${style}\n${content}`;
+      const updated = editYaml(before + `  lucy: ${managed}\n         \n  last: {}\n`, false, account, 'linux');
+      assert.equal(updated, before + '  last: {}\n');
+      assert.equal(YAML.parse(updated).mcp_servers.other.env.EXTRA, content ? '  hello\n' : '');
+    }
   }
 });
-test('Hermes rejects a valid YAML edit that changes an unrelated large integer or float', (t) => {
+test('Hermes rejects edits that change the raw spelling of unrelated YAML scalars and keys', (t) => {
   const { parseDocument } = YAML;
   t.mock.method(YAML, 'parseDocument', (text, options) => parseDocument(
-    text.includes('lucy:') ? text : text.replace('9007199254740992', '9007199254740993'), options));
-  for (const number of ['9007199254740992', '9007199254740992.00']) {
-    const before = `count: ${number}\nmcp_servers:\n  lucy: ${managed}\n`;
-    assert.throws(() => editYaml(before, false, account, 'linux'), /Invalid or unsupported YAML/);
+    text.includes('lucy:') ? text : text.replace('9007199254740992', '9007199254740993')
+      .replace("'08'", '"08"').replace('true', 'True').replace('~', 'null'), options));
+  for (const pair of ['count: 9007199254740992', 'count: 9007199254740992.00', "code: '08'", 'flag: true', 'empty: ~', "'08': key"]) {
+    const before = `${pair}\nmcp_servers:\n  lucy: ${managed}\n`;
+    assert.throws(() => editYaml(before, false, account, 'linux'), /Invalid or unsupported YAML/, pair);
   }
 });
 test('Hermes preserves the explicit parent indicator when editing compact server mappings', () => {
