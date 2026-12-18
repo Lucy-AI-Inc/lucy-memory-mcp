@@ -474,7 +474,7 @@ test('Hermes edits only managed YAML fields, preserving comments, BOM, CRLF and 
   const extra = "      REGION_CODE: '08' # env\r\n";
   const modified = before + installed.slice(before.length, -after.length)
     .replace(/    command: .*?\r\n/, '    command: old # command\r\n    enabled: false\r\n    timeout: 42\r\n')
-    .replace(/      - .*?\r\n/, '      - old # executable\r\n      - extra\r\n').replace(',memory:propose', '')
+    .replace(/      - .*?\r\n/, '      - old # executable\r\n      - # keep me\r\n        extra # trailing\r\n').replace(',memory:propose', '')
     + extra + '      LUCY_MEMORY_TOKEN: old # note\r\n      LUCY_MEMORY_TRANSPORT_MODULE: old\r\n'
     + '      LUCY_MEMORY_ALLOW_INSECURE_LOOPBACK: "true"\r\n' + after;
   writeFileSync(path, modified);
@@ -484,6 +484,7 @@ test('Hermes edits only managed YAML fields, preserving comments, BOM, CRLF and 
     env: { ...entry.env, REGION_CODE: '08', LUCY_MEMORY_PERMISSIONS: 'memory:read', LUCY_MEMORY_ALLOW_INSECURE_LOOPBACK: 'false' } });
   assert.ok(updated.startsWith(before) && updated.endsWith(after) && updated.includes(extra));
   assert.ok(updated.includes('# command') && updated.includes('# executable') && updated.includes('# note'));
+  assert.ok(updated.includes('# keep me') && updated.includes('# trailing'));
   assert.doesNotMatch(updated, /(?<!\r)\n/);
   assert.equal(statSync(path).mode, mode);
   await cli(removeHermes);
@@ -505,11 +506,14 @@ test('Hermes preserves YAML 1.1, document markers and block or flow siblings thr
     ['{ theme: dark, mcp_servers: { other: {}, } } # keep\n\n'],
     ['mcp_servers: {} # keep\n\n'],
     ['mcp_servers:\n  other: {}'],
+    ['prompt: |\n  hello', 'mcp_servers: {}\nprompt: |\n  hello'],
+    ['mcp_servers:\n  other:\n    note: |\n      hello'],
   ]) {
     writeFileSync(path, before);
     await cli(hermes);
     const installed = read(path);
     assert.doesNotMatch(installed, /!/);
+    assert.equal(installed.split('\n').at(-1), before.split('\n').at(-1));
     assert.equal(YAML.parse(installed).mcp_servers.lucy.command, process.execPath);
     await cli(hermes);
     assert.equal(read(path), installed);
@@ -517,8 +521,25 @@ test('Hermes preserves YAML 1.1, document markers and block or flow siblings thr
     assert.equal(read(path), after);
   }
 });
+test('Hermes uninstall preserves all line breaks in a preceding keep-chomp scalar', () => {
+  for (const nl of ['\n', '\r\n']) {
+    const before = ['mcp_servers:', '  other:', '    note: |+', '      hello', '', ''].join(nl);
+    const updated = editYaml(before + `  lucy: ${managed}`, false, account, 'linux');
+    assert.equal(updated, before);
+    assert.equal(YAML.parse(updated).mcp_servers.other.note, 'hello\n\n');
+  }
+});
+test('Hermes escapes control characters in base URLs in block and flow mappings', async (t) => {
+  const { home, cli } = fixture(t), path = join(home, configs.hermes), url = 'https://www.trylucy.ai/\u0080';
+  mkdirSync(join(home, '.hermes'));
+  for (const text of ['theme: dark\n', 'mcp_servers: {}\n']) {
+    writeFileSync(path, text);
+    await cli([...hermes, '--base-url', url]);
+    assert.equal(YAML.parse(read(path)).mcp_servers.lucy.env.LUCY_MEMORY_BASE_URL, url);
+  }
+});
 test('Hermes handles empty profiles and quotes arbitrary paths and values without adding YAML keys', () => {
-  const value = `C:\\a b\\'quoted' "file": # comment\ninjected: true\x7f`;
+  const value = `C:\\a b\\'quoted' "file": # comment\ninjected: true\x7f\u0085\u009F\u2028\u2029\uFFFE\uFFFF`;
   const entry = { command: value, args: [value], env: { ...markers, EXTRA: value,
     LUCY_MEMORY_BASE_URL: 'https://example.org', LUCY_MEMORY_PERMISSIONS: 'memory:read' } };
   for (const text of ['', '# profile\r\n\r\n', '# profile', '{} # profile', '{ mcp_servers: {} } # profile']) {
@@ -558,6 +579,7 @@ test('Hermes refuses invalid or unmanaged YAML before reading a key or accessing
     `broken: [${key}`, 'a: 1\na: 2', '---\na: b\n---\n', 'other: { nested: &x value }', 'other: [*x]',
     'other: !!str text', 'other: !unknown text', '%YAML 1.3\n---\na: b', '[]', 'false', 'scalar', '1: text',
     'null', '~', 'Null', 'NULL # profile', 'other: "raw\x00"', 'other: raw\x01',
+    ...['\r', '\u0085', '\u2028', '\u2029'].map((separator) => `# local${separator}theme: dark\n`),
     '<<: {mcp_servers: {lucy: {}}}', 'defaults: &d {a: b}\nother: {<<: *d}', 'other: [{<<: {a: b}}]',
     '%YAML 1.1\n---\n<<: {}', `${valid}      <<: {EXTRA: text}`,
     ...['1', 'false', 'null', '[a]', '{a: b}'].flatMap((k) => [`other: {nested: {${k}: value}}`, `other: [{${k}: value}]`]),
@@ -595,6 +617,11 @@ test('Hermes refuses non-regular, symlinked and read-only configs before credent
     rmSync(path);
   }
   writeFileSync(path, 'theme: dark');
+  if (process.platform !== 'win32' && process.getuid?.() !== 0) {
+    chmodSync(path, 0o460);
+    await refuse(/^Client config is read-only\.\n$/);
+    assert.equal(read(path), 'theme: dark');
+  }
   chmodSync(path, 0o444);
   for (const platform of ['linux', 'win32']) {
     options.platform = platform;

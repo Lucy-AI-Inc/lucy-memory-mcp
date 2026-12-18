@@ -113,7 +113,8 @@ export function editJson(text, entry, account, platform) {
   return text.slice(0, at) + add + comma + text.slice(at);
 }
 
-const encode = (value) => JSON.stringify(value).replaceAll('\x7f', '\\u007F');
+const encode = (value) => JSON.stringify(value).replace(/[\x7F-\x9F\u2028\u2029\uFFFE\uFFFF]/g,
+  (ch) => `\\u${ch.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0')}`);
 
 function applyEdits(text, edits) {
   for (const [start, end, raw] of edits.sort((a, b) => b[0] - a[0] || b[1] - a[1])) {
@@ -124,7 +125,7 @@ function applyEdits(text, edits) {
 
 function parseYaml(text) {
   const invalid = new Error('Invalid or unsupported YAML');
-  if (/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F\u0080-\u0084\u0086-\u009F\uFFFE\uFFFF]/.test(text)) throw invalid;
+  if (/\r(?!\n)|[\x00-\x08\x0B\x0C\x0E-\x1F\x7F-\x9F\u2028\u2029\uFFFE\uFFFF]/.test(text)) throw invalid;
   const document = YAML.parseDocument(text, { uniqueKeys: true, strict: true, maxAliasCount: 0, keepSourceTokens: true });
   if (document.errors.length || document.warnings.length) throw invalid;
   const root = document.contents, server = document.getIn(['mcp_servers', 'lucy'], true);
@@ -146,6 +147,7 @@ function parseYaml(text) {
 
 export function editYaml(text, entry, account, platform) {
   const { root, servers, server } = parseYaml(text), edits = [], nl = text.includes('\r\n') ? '\r\n' : '\n';
+  const finalNewline = !text || text.endsWith('\n');
 
   // Collection ranges can include comments and indentation belonging to the next sibling.
   function blockEnd(node) {
@@ -176,9 +178,12 @@ export function editYaml(text, entry, account, platform) {
       edits.push([at, at, append ? comma + raw : raw + comma]);
     } else {
       const indent = ' '.repeat(node?.srcToken.indent ?? 0);
+      // Appending a line break can change the value of an unterminated block scalar.
+      if (!finalNewline && YAML.isMap(node)) prepend = true;
       const at = prepend ? node.range[0] - indent.length : node ? blockEnd(node) : text.length;
       const prefix = at && text[at - 1] !== '\n' ? nl : '';
-      edits.push([at, at, prefix + block(fields, indent) + nl]);
+      const suffix = at === text.length && !finalNewline ? '' : nl;
+      edits.push([at, at, prefix + block(fields, indent) + suffix]);
     }
   }
 
@@ -196,8 +201,8 @@ export function editYaml(text, entry, account, platform) {
       edits.push([start, value.range[1], '']);
     } else {
       const end = blockEnd(value);
-      const comments = [...(tokens[i].sep ?? []), ...(value.srcToken.props ?? value.srcToken.end ?? [])]
-        .filter((t) => t.type === 'comment' && t.offset < end);
+      const comments = [...tokens[i].start, ...(tokens[i].sep ?? []), ...(value.srcToken.props ?? value.srcToken.end ?? [])]
+        .filter((t) => t.type === 'comment' && t.offset >= start && t.offset < end);
       const keep = comments.map((t) => ' '.repeat(t.indent) + t.source + nl).join('');
       edits.push([text.lastIndexOf('\n', start - 1) + 1, end, keep]);
     }
@@ -258,8 +263,7 @@ export function editYaml(text, entry, account, platform) {
     }
   } else if (!entry) return text;
   else add(servers ?? root, servers ? { lucy: entry } : { mcp_servers: { lucy: entry } });
-  let output = applyEdits(text, edits);
-  if (text && !text.endsWith('\n')) output = output.replace(/\r?\n$/, '');
+  const output = applyEdits(text, edits);
   if (output !== text) parseYaml(output);
   return output;
 }
