@@ -1,5 +1,13 @@
 # Hermes integration
 
+## One-step install
+
+Quit Hermes, run `lucy-memory-mcp install --client hermes`, and enter your Lucy API key at the hidden prompt. The installer registers `mcp_servers.lucy` in `~/.hermes/config.yaml` (or `$HERMES_HOME/config.yaml` if you set an absolute directory). It stores the key in macOS Keychain, Linux `secret-tool`, or Windows current-user DPAPI, then checks recall. Restart Hermes to load the entry.
+
+Run `lucy-memory-mcp uninstall --client hermes` with the same profile to remove the entry and stored key. These commands do not manage pinned artifacts.
+
+## Pinned-artifact installer
+
 The Hermes helper installs a Lucy MCP entry into an isolated YAML profile and launches a versioned local artifact with an explicitly selected Node runtime.
 
 Installer mutation is supported on Linux with trusted system executables at
