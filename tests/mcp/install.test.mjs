@@ -6,6 +6,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough, Readable } from 'node:stream';
 import test from 'node:test';
+import YAML from 'yaml';
+import { editYaml } from '../../src/mcp/client-config.mjs';
 import { loadStdioConfig } from '../../src/mcp/config.mjs';
 import { runInstaller } from '../../src/mcp/install.mjs';
 import { invalidRoot, secureStore } from '../../src/mcp/secure-store.mjs';
@@ -42,12 +44,14 @@ function fixture(t, platform = 'linux') {
   return { home, options, calls, requests, cli, json: join(home, '.claude.json') };
 }
 
-for (const [platform, client] of [['linux', 'cursor'], ['darwin', 'claude'], ['win32', 'cursor'], ['linux', 'codex']]) {
+const configs = { claude: '.claude.json', cursor: '.cursor/mcp.json', codex: '.codex/config.toml', hermes: '.hermes/config.yaml' };
+for (const [platform, client] of [['linux', 'cursor'], ['darwin', 'claude'], ['win32', 'cursor'], ['linux', 'codex'],
+  ['linux', 'hermes'], ['darwin', 'hermes'], ['win32', 'hermes']]) {
   test(`${platform}: install, load and uninstall ${client} without disclosing the key`, async (t) => {
     const { home, calls, requests, options, cli } = fixture(t, platform), clear = platform === 'linux' ? 'clear' : 'delete-generic-password';
-    const path = join(home, { claude: '.claude.json', cursor: '.cursor/mcp.json', codex: '.codex/config.toml' }[client]);
+    const path = join(home, configs[client]);
     const install = ['install', '--client', client], uninstall = ['uninstall', '--client', client], windows = platform === 'win32';
-    if (client === 'cursor') Object.assign(options.environment, { CLAUDE_CONFIG_DIR: 'relative', CODEX_HOME: 'relative' });
+    if (client === 'cursor') Object.assign(options.environment, { CLAUDE_CONFIG_DIR: 'relative', CODEX_HOME: 'relative', HERMES_HOME: 'relative' });
     assert.deepEqual([await cli(uninstall), existsSync(path)], ['', false]);
     if (!windows) assert.equal(calls[0].args[0], clear);
     assert.equal(await cli(install), 'Recall: passed.\n');
@@ -55,7 +59,7 @@ for (const [platform, client] of [['linux', 'cursor'], ['darwin', 'claude'], ['w
     assert.ok(!first.includes(key));
     if (process.platform !== 'win32') assert.equal(statSync(path).mode & 0o777, 0o600);
     const env = client === 'codex' ? Object.fromEntries([...first.matchAll(/^(LUCY_\w+) = "([^"]+)"/gm)].map(([, k, v]) => [k, v]))
-      : JSON.parse(first).mcpServers.lucy.env;
+      : client === 'hermes' ? YAML.parse(first).mcp_servers.lucy.env : JSON.parse(first).mcpServers.lucy.env;
     const { LUCY_MEMORY_BASE_URL: url, LUCY_MEMORY_PERMISSIONS: permissions, LUCY_MEMORY_TOKEN_ACCOUNT: account } = env;
     assert.deepEqual([url, permissions, env.LUCY_MEMORY_TOKEN], ['https://www.trylucy.ai', 'memory:read,memory:propose', undefined]);
     assert.match(account, new RegExp(`^${client}-[a-f0-9]{24}$`));
@@ -79,6 +83,7 @@ for (const [platform, client] of [['linux', 'cursor'], ['darwin', 'claude'], ['w
     await cli(uninstall);
     const after = read(path), count = calls.length, cleared = calls.at(windows ? -1 : -2).args[0];
     if (client === 'codex') assert.equal(after, '');
+    else if (client === 'hermes') assert.deepEqual(YAML.parse(after), { mcp_servers: {} });
     else assert.deepEqual(JSON.parse(after).mcpServers, {});
     if (windows) assert.equal(existsSync(file), false);
     else assert.equal(cleared, clear);
@@ -451,6 +456,122 @@ test('Codex on Windows refuses incompatible fields and conflicting aliases befor
   await cli(codex);
   assert.deepEqual([await cli(removeCodex), read(path)], ['', '']);
 });
+const hermes = ['install', '--client', 'hermes'], removeHermes = ['uninstall', '--client', 'hermes'];
+test('Hermes edits only managed YAML fields, preserving comments, BOM, CRLF and mode', async (t) => {
+  const { home, options, cli } = fixture(t), path = join(home, 'config.yaml');
+  options.environment.HERMES_HOME = home;
+  const before = '\uFEFF# profile\r\ntheme: dark # local\r\nmcp_servers:\r\n  other: { command: keep } # server\r\n';
+  writeFileSync(path, before, { mode: 0o640 });
+  const mode = statSync(path).mode;
+  await cli(hermes);
+  const installed = read(path), entry = YAML.parse(installed).mcp_servers.lucy;
+  assert.ok(installed.startsWith(before));
+  assert.equal(entry.command, process.execPath);
+  assert.match(entry.args[0], /[/\\]mcp[/\\]bin\.mjs$/);
+  const modified = installed.replace(/    command: .*?\r\n/, '    command: old # command\r\n    enabled: false\r\n    timeout: 42\r\n')
+    .replace(/      - .*?\r\n/, '      - old # executable\r\n      - extra\r\n').replace(',memory:propose', '')
+    + '      EXTRA: keep # env\r\n      LUCY_MEMORY_TOKEN: old\r\n      LUCY_MEMORY_TRANSPORT_MODULE: old\r\n'
+    + '      LUCY_MEMORY_ALLOW_INSECURE_LOOPBACK: "true"\r\n';
+  writeFileSync(path, modified);
+  await cli(hermes);
+  const updated = read(path);
+  assert.deepEqual(YAML.parse(updated).mcp_servers.lucy, { ...entry, enabled: false, timeout: 42,
+    env: { ...entry.env, EXTRA: 'keep', LUCY_MEMORY_PERMISSIONS: 'memory:read', LUCY_MEMORY_ALLOW_INSECURE_LOOPBACK: 'false' } });
+  assert.ok(updated.startsWith(before) && updated.includes('# command') && updated.includes('# executable') && updated.includes('# env'));
+  assert.doesNotMatch(updated, /(?<!\r)\n/);
+  assert.equal(statSync(path).mode, mode);
+  await cli(removeHermes);
+  assert.deepEqual([read(path), statSync(path).mode], [before, mode]);
+  options.writeConfig = () => { throw new Error('Unexpected write'); };
+  for (const text of ['', '# only a comment', 'null', 'theme:  dark', 'mcp_servers: { other: {} }']) {
+    writeFileSync(path, text);
+    await cli(removeHermes);
+    assert.equal(read(path), text);
+  }
+});
+test('Hermes handles empty profiles and quotes arbitrary paths and values without adding YAML keys', () => {
+  const value = `C:\\a b\\'quoted' "file": # comment\ninjected: true`;
+  const entry = { command: value, args: [value], env: { ...markers, EXTRA: value,
+    LUCY_MEMORY_BASE_URL: 'https://example.org', LUCY_MEMORY_PERMISSIONS: 'memory:read' } };
+  for (const text of ['', '# profile\r\n', 'null # profile', '{ mcp_servers: {} } # profile']) {
+    const first = editYaml(text, entry, account, 'linux');
+    if (text) assert.match(first, /# profile/);
+    assert.deepEqual(YAML.parse(first), { mcp_servers: { lucy: entry } });
+    const next = { ...entry, command: `new ${value}`, args: ['# comment', value] };
+    assert.deepEqual(YAML.parse(editYaml(first, next, account, 'linux')), { mcp_servers: { lucy: next } });
+  }
+});
+test('Hermes refuses invalid or unmanaged YAML before reading a key or accessing credentials', async (t) => {
+  const { home, cli, calls, requests } = fixture(t), path = join(home, configs.hermes);
+  await cli(hermes);
+  const valid = read(path), { env } = YAML.parse(valid).mcp_servers.lucy;
+  calls.length = requests.length = 0;
+  async function refuse(text, message, actions = [hermes, removeHermes]) {
+    writeFileSync(path, text);
+    for (const args of actions) {
+      const stdin = Readable.from([key]);
+      assert.match(await cli(args, 1, stdin), message, text);
+      assert.deepEqual([stdin.readableDidRead, read(path), calls, requests], [false, text, [], []]);
+    }
+  }
+  for (const text of [
+    `broken: [${key}`, 'a: 1\na: 2', '---\na: b\n---\n', 'other: { nested: &x value }', 'other: [*x]',
+    'other: !!str text', 'other: !unknown text', '%YAML 1.3\n---\na: b', '[]', 'false', 'scalar', '1: text',
+    '? [a, b]\n: value', 'mcp_servers: null', 'mcp_servers: []', 'mcp_servers: { false: {} }',
+    `${valid}      "LUCY_MEMORY_TOKEN_SOURCE": keychain`, `${valid}  lucy: {}`, `${valid}      [a]: foo`,
+  ]) await refuse(text, /^Invalid or unsupported YAML\. Check the client config and use mcp_servers\.lucy for Lucy\.\n$/);
+  for (const lucy of [null, [], 'text', {}, { env: [] }, { env: null }, { env: { LUCY_MEMORY_TOKEN: key } },
+    { env: { LUCY_MEMORY_TOKEN: '${LUCY_MEMORY_TOKEN}' } }, { env: { ...env, LUCY_MEMORY_TOKEN_SOURCE: undefined } },
+    { env, command: false }, { env, command: 'no\0de' }, { env, args: 'bin' }, { env, args: [1] }, { env, args: ['a\0b'] },
+    ...['url', 'headers', 'http_headers', 'bearer_token_env_var', 'x_lucy_memory_artifact'].map((name) => ({ env, [name]: null })),
+    ...[{ 'BAD-NAME': 'bad' }, { EXTRA: true }, { EXTRA: ['nested'] }, { EXTRA: 'a\0b' }].map((vars) => ({ env: { ...env, ...vars } })),
+  ]) await refuse(YAML.stringify({ mcp_servers: { lucy } }), /not managed/);
+  for (const text of ['mcp_servers: { lucy }', `${valid}    1: foo`, `${valid}      1: foo`]) await refuse(text, /not managed/);
+  await refuse(valid.replace(env.LUCY_MEMORY_TOKEN_ACCOUNT, `hermes-${'b'.repeat(24)}`), /another profile/);
+  await refuse(valid.replace('memory:read', 'memory:write'), /LUCY_MEMORY_PERMISSIONS/, [hermes]);
+  await refuse(valid, /base URL.*uninstall/i, [[...hermes, '--base-url', 'https://example.org']]);
+});
+test('Hermes refuses non-regular, symlinked and read-only configs before credential access', async (t) => {
+  const { home, options, cli, calls } = fixture(t), path = join(home, 'config.yaml');
+  options.environment.HERMES_HOME = home;
+  async function refuse(message) {
+    const stdin = Readable.from([key]);
+    for (const args of [hermes, removeHermes]) assert.match(await cli(args, 1, stdin), message);
+    assert.deepEqual([stdin.readableDidRead, calls], [false, []]);
+  }
+  mkdirSync(path);
+  await refuse(/Cannot read/);
+  if (process.platform !== 'win32') {
+    rmSync(path, { recursive: true });
+    const target = join(home, 'other.yaml');
+    writeFileSync(target, 'theme: dark');
+    symlinkSync(target, path);
+    await refuse(/Cannot read/);
+    assert.equal(read(target), 'theme: dark');
+    rmSync(path);
+    writeFileSync(path, 'theme: dark', { mode: 0o444 });
+    await refuse(/read-only/);
+    assert.equal(read(path), 'theme: dark');
+  }
+});
+test('Hermes on Windows refuses conflicting aliases and normalizes managed env keys', async (t) => {
+  const { home, options, cli, calls } = fixture(t, 'win32'), path = join(home, configs.hermes);
+  await cli(hermes);
+  const valid = read(path), lower = valid.replace(/LUCY_MEMORY_\w+/g, (key) => key.toLowerCase());
+  const file = join(options.environment.APPDATA, 'lucy-memory-mcp', `${YAML.parse(valid).mcp_servers.lucy.env.LUCY_MEMORY_TOKEN_ACCOUNT}.dpapi`);
+  calls.length = 0;
+  for (const [name, value, error] of [['Token_Source', 'other', /not managed/], ['Token_Account', account, /not managed/],
+    ['Permissions', 'memory:read', /PERMISSIONS/], ['Base_Url', 'https://example.org', /base URL/]]) {
+    const text = `${lower}      Lucy_Memory_${name}: ${value}\n`;
+    writeFileSync(path, text);
+    assert.match(await cli(hermes, 1), error);
+    if (name.startsWith('Token')) assert.match(await cli(removeHermes, 1), error);
+    assert.deepEqual([read(path), read(file), calls], [text, ciphertext, []]);
+  }
+  writeFileSync(path, lower + '      Lucy_Memory_Token: old\n      lucy_memory_transport_module: old\n');
+  await cli(hermes);
+  assert.equal(read(path), valid);
+});
 test('install and uninstall refuse invalid, unmanaged, read-only or locked configs before store access', async (t) => {
   const { calls, cli, json } = fixture(t), lock = `${json}.lucy.lock`;
   async function refuse(text, message, mode = 0o600) {
@@ -479,7 +600,8 @@ for (const signal of ['SIGINT', 'SIGTERM']) test(`${signal} during store defers 
   await cli(['install', '--client', 'claude'], 1);
   assert.deepEqual([existsSync(json), existsSync(lock), requests, options.signals.eventNames()], [true, false, [], []]);
 });
-for (const [client, variable, file] of [['claude', 'CLAUDE_CONFIG_DIR', '.claude.json'], ['codex', 'CODEX_HOME', 'config.toml']])
+for (const [client, variable, file] of [['claude', 'CLAUDE_CONFIG_DIR', '.claude.json'], ['codex', 'CODEX_HOME', 'config.toml'],
+  ['hermes', 'HERMES_HOME', 'config.yaml']])
 test(`${client} normalizes .. before following symlinks and shares the selected profile lock and account`, { skip: process.platform !== 'linux' }, async (t) => {
   const { home, options, calls, cli } = fixture(t), real = join(home, 'nested', 'real'), alias = join(home, 'alias');
   mkdirSync(real, { recursive: true });
@@ -518,8 +640,8 @@ test('Linux rolls back when lookup returns an older key after store', async (t) 
   assert.match(await cli(['install', '--client', 'claude'], 1), /Cannot access the secure store/);
   assert.deepEqual([writes, existsSync(json), requests], [[key, 'old-key'], false, []]);
 });
-for (const client of ['claude', 'codex']) test(`${client}: locked keys block replacement; failed installs roll back under lock even after interruption`, async (t) => {
-  const { home, json, options, calls, cli } = fixture(t), path = client === 'claude' ? json : join(home, '.codex', 'config.toml'), lock = `${path}.lucy.lock`;
+for (const client of ['claude', 'codex', 'hermes']) test(`${client}: locked keys block replacement; failed installs roll back under lock even after interruption`, async (t) => {
+  const { home, options, calls, cli } = fixture(t), path = join(home, configs[client]), lock = `${path}.lucy.lock`;
   await cli(['install', '--client', client, '--base-url', 'https://www.trylucy.ai/']);
   const original = read(path);
   options.writeConfig = () => { calls.push('write'); throw new Error(key); };
@@ -565,7 +687,8 @@ test('Claude isolates keys by profile and retries cleanup after a failed clear',
 });
 test('invalid roots, arguments, piped keys and TTY store failures leave no registration', async (t) => {
   const { home, options, calls, requests, cli } = fixture(t), args = ['install', '--client', 'cursor'];
-  for (const [name, client] of [['Home', 'cursor'], ['CLAUDE_CONFIG_DIR', 'claude'], ['CODEX_HOME', 'codex'], ['APPDATA'], ['SystemRoot']]) {
+  for (const [name, client] of [['Home', 'cursor'], ['CLAUDE_CONFIG_DIR', 'claude'], ['CODEX_HOME', 'codex'],
+    ['HERMES_HOME', 'hermes'], ['APPDATA'], ['SystemRoot']]) {
     for (const root of ['\\profiles\\work', '/profiles/work', 'C:work', '\\\\server'])
       assert.equal(invalidRoot({ [name]: root }, 'win32', client, name === 'Home' ? root : undefined), name);
     assert.equal(invalidRoot({ APPDATA: 'C:\\profiles', SystemRoot: 'D:/Windows', [name]: '\\\\server\\share' }, 'win32', client), undefined);

@@ -2,9 +2,10 @@ import { randomUUID } from 'node:crypto';
 import { chmodSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import formats from 'ajv-formats';
+import YAML from 'yaml';
 import { normalizeBaseUrl } from '../client/http-transport.mjs';
 
-export const validAccount = (id) => typeof id === 'string' && /^(?:claude|cursor|codex)-[a-f0-9]{24}$/.test(id);
+export const validAccount = (id) => typeof id === 'string' && /^(?:claude|cursor|codex|hermes)-[a-f0-9]{24}$/.test(id);
 export const unmanaged = new Error('The lucy server is not managed by this installer. Rename it before retrying.');
 export const mismatch = new Error('Account belongs to another profile. Remove the lucy entry manually and delete its recorded credential.');
 export const baseUrlMismatch = new Error('To change the base URL, run uninstall for this client first.');
@@ -13,6 +14,7 @@ const conflicts = ['LUCY_MEMORY_TOKEN', 'LUCY_MEMORY_TRANSPORT_MODULE'];
 const managedEnv = [...conflicts, 'LUCY_MEMORY_TOKEN_SOURCE', 'LUCY_MEMORY_TOKEN_ACCOUNT',
   'LUCY_MEMORY_BASE_URL', 'LUCY_MEMORY_PERMISSIONS', 'LUCY_MEMORY_ALLOW_INSECURE_LOOPBACK'];
 const envName = (key, platform) => platform === 'win32' ? key.toUpperCase() : key;
+const validEnvName = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const PUBLIC_PERMISSIONS = new Set(['memory:read', 'memory:propose']);
 
 export function parsePermissions(value) {
@@ -111,11 +113,61 @@ export function editJson(text, entry, account, platform) {
   return text.slice(0, at) + add + comma + text.slice(at);
 }
 
+export function editYaml(text, entry, account, platform) {
+  const invalid = new Error('Invalid or unsupported YAML');
+  // parseDocument retains comment-only input and reports multiple documents as an error.
+  const document = YAML.parseDocument(text, { uniqueKeys: true, strict: true, maxAliasCount: 0, intAsBigInt: true });
+  if (document.errors.length || document.warnings.length) throw invalid;
+  YAML.visit(document, { Node(_, node) {
+    if (node.anchor || YAML.isAlias(node) || node.tag) throw invalid;
+  } });
+  function mapping(node, error = invalid) {
+    if (!YAML.isMap(node) || node.items.some(({ key }) => !YAML.isScalar(key) || typeof key.value !== 'string')) throw error;
+    return node;
+  }
+  const contents = document.contents;
+  if (contents === null || (YAML.isScalar(contents) && contents.value === null)) {
+    if (!entry) return text;
+    document.contents = document.createNode({});
+    document.contents.commentBefore = contents?.commentBefore;
+    document.contents.comment = contents?.comment;
+  }
+  const root = mapping(document.contents);
+  const servers = root.has('mcp_servers') ? mapping(root.get('mcp_servers')) : undefined;
+  if (servers?.has('lucy')) {
+    const server = mapping(servers.get('lucy'), unmanaged), env = mapping(server.get('env'), unmanaged);
+    const string = (node) => YAML.isScalar(node) && typeof node.value === 'string' && !node.value.includes('\0');
+    const args = server.get('args');
+    if (['x_lucy_memory_artifact', 'url', 'headers', 'http_headers', 'bearer_token_env_var'].some((key) => server.has(key))
+        || (server.has('command') && !string(server.get('command', true)))
+        || (server.has('args') && (!YAML.isSeq(args) || !args.items.every(string)))) throw unmanaged;
+    const values = Object.create(null);
+    for (const { key, value } of env.items) {
+      if (!validEnvName.test(key.value) || !string(value)) throw unmanaged;
+      values[key.value] = value.value;
+    }
+    const drop = checkEnv(values, entry, account, platform);
+    if (!entry) servers.delete('lucy');
+    else {
+      for (const key of drop) env.delete(key);
+      server.set('command', entry.command);
+      if (args) {
+        args.items.splice(entry.args.length);
+        entry.args.forEach((value, i) => args.set(i, value));
+      } else server.set('args', document.createNode(entry.args));
+      for (const [key, value] of Object.entries(entry.env)) env.set(key, value);
+    }
+  } else if (!entry) return text;
+  else document.setIn(['mcp_servers', 'lucy'], document.createNode(entry));
+  let output = document.toString({ lineWidth: 0 });
+  if (text && !text.endsWith('\n')) output = output.replace(/\n$/, '');
+  return text.includes('\r\n') ? output.replaceAll('\n', '\r\n') : output;
+}
+
 export function editToml(text, entry, account, platform) {
   // Consume complete statements: a multiline value can contain convincing table headers.
   const invalid = new Error('Invalid or unsupported TOML'), offset = () => text.length - rest.length;
   const root = new Map(), nl = text.match(/\r?\n/)?.[0] ?? '\n', edits = [];
-  const validEnvName = /^[A-Za-z_][A-Za-z0-9_]*$/;
   const finalNewline = !text || text.endsWith('\n');
   const space = /^(?:[ \t\r\n]|#[^\r\n]*)+/, maxDepth = 80; // Codex limits both dotted keys and nested values.
   let rest = text, scope = root, table = [], owned = false, output = '', depth = 0;
