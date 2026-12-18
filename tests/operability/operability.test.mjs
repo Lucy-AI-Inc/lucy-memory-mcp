@@ -52,10 +52,10 @@ test('auth, throttle, and upstream errors emit bounded metrics only', () => {
 });
 
 test('package and image evidence are independent and validated', () => {
-  assert.deepEqual(versionEvidence({ LUCY_MCP_IMAGE_DIGEST: 'not-a-digest', LUCY_MCP_IMAGE_GIT_SHA: 'bad' }), { package_version: '0.1.3' });
+  assert.deepEqual(versionEvidence({ LUCY_MCP_IMAGE_DIGEST: 'not-a-digest', LUCY_MCP_IMAGE_GIT_SHA: 'bad' }), { package_version: '0.2.0' });
   const digest = `sha256:${'a'.repeat(64)}`;
   const evidence = versionEvidence({ LUCY_MCP_IMAGE_DIGEST: digest, LUCY_MCP_IMAGE_GIT_SHA: 'b'.repeat(40) });
-  assert.equal(evidence.package_version, '0.1.3');
+  assert.equal(evidence.package_version, '0.2.0');
   assert.equal(evidence.image_digest, digest);
 });
 
