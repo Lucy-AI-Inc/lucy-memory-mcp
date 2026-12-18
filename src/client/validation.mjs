@@ -26,7 +26,7 @@ function object(value, label) {
   if (!plain(value)) throw new ValidationFailureError(`${label} must be a plain object.`);
 }
 function allowed(value, keys, label) {
-  const extra = Object.keys(value).filter((key) => !keys.has(key));
+  const extra = Object.getOwnPropertyNames(value).filter((key) => !keys.has(key));
   if (extra.length) throw new ValidationFailureError(`${label} contains unsupported fields: ${extra.sort().join(', ')}.`);
 }
 function noAuthority(value, path = 'request', seen = new Set()) {
@@ -108,6 +108,7 @@ export function validateProposalRequest(request) {
     if (!Number.isSafeInteger(request.expected_version) || request.expected_version < 1 || request.expected_version > 9007199254740990) throw new ValidationFailureError('replacement requires a valid expected_version.');
   } else if (request.operation === 'forget' || request.operation === 'revoke') {
     commonProposal(request, new Set(['operation', 'record_id', 'memory_id', 'key', 'scope', 'justification', 'idempotency_key', 'source_ref']));
+    if (!/\S/.test(request.justification)) throw new ValidationFailureError('justification must contain non-whitespace text.');
     if (Object.hasOwn(request, 'record_id') === Object.hasOwn(request, 'memory_id')) {
       throw new ValidationFailureError('Provide exactly one of record_id or memory_id.');
     }
@@ -167,6 +168,9 @@ export function validateRecallResults(results, request) {
       if (!Object.hasOwn(result, 'score') || !Number.isFinite(result.score) || result.score < 0) throw new MalformedResponseError('Recall result requires a finite non-negative score.');
     } else if ('score' in result) {
       throw new MalformedResponseError('Recall result includes an unrequested score.');
+    }
+    if (request.include_identity !== true && 'memory_id' in result) {
+      throw new MalformedResponseError('Recall result includes an unrequested memory_id.');
     }
   }
 }

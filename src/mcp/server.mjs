@@ -72,7 +72,7 @@ export const LUCY_MEMORY_TOOLS = Object.freeze([
   }),
   Object.freeze({
     name: 'memory_propose',
-    description: describeTool('Propose to create, replace, forget or revoke a Lucy memory. Like writes, forget and revoke auto-apply only if the user enabled auto memory; otherwise they await approval. Target legacy memories with record_id from memory_recall. Do not send secrets.'),
+    description: describeTool('Propose to create, replace, forget or revoke a Lucy memory. Like writes, forget and revoke auto-apply only if the user enabled auto memory; otherwise they await approval. Target legacy memories with record_id from memory_recall and supply a non-empty key even for keyless records. Do not send secrets.'),
     annotations: Object.freeze({ readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true }),
     inputSchema: MCP_SCHEMAS.proposalInput,
     outputSchema: MCP_SCHEMAS.proposalOutput,

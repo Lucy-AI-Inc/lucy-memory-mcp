@@ -88,6 +88,7 @@ test('Wave 4 isolated E2E: MCP client, HTTP transport, AM-01 authority', async (
   assert.equal(recalled.results.length, 1);
   assert.equal(recalled.results[0].content, 'Ada Lovelace');
   assert.equal(recalled.results[0].version, 1);
+  assert.equal('memory_id' in recalled.results[0], false);
   assert.equal(recalled.results[0].approval_status, 'approved');
   assert.equal(recalled.results[0].provenance.proposal_id, pending.id);
 
@@ -111,8 +112,10 @@ test('Wave 4 isolated E2E: MCP client, HTTP transport, AM-01 authority', async (
   assert.equal(replaceApproved.body.result.memory_version, 2);
   assert.equal(replaceApproved.body.result.memory_id, recalled.results[0].record_id);
 
-  const v2 = await client.recallCanonical(JSON.stringify({ query: 'name', scope: USER, keys: ['profile.name'] }));
+  const recallWithIdentity = { query: 'name', scope: USER, keys: ['profile.name'], include_identity: true };
+  const v2 = (await mcp.callTool({ name: 'memory_recall', arguments: recallWithIdentity })).structuredContent;
   assert.equal(v2.results.length, 1);
+  assert.equal(v2.results[0].memory_id, replaceApproved.body.result.memory_id);
   assert.equal(v2.results[0].version, 2);
   assert.equal(v2.results[0].content, 'Ada King');
   assert.equal(v2.results[0].record_id, recalled.results[0].record_id);
@@ -131,4 +134,23 @@ test('Wave 4 isolated E2E: MCP client, HTTP transport, AM-01 authority', async (
   const stalePending = await stale;
   const staleApprove = lucy.approve(stalePending.id);
   assert.equal(staleApprove.status, 409);
+
+  const { record_id, memory_id, key, scope, version } = v2.results[0];
+  const forget = await mcp.callTool({ name: 'memory_propose', arguments: {
+    operation: 'forget', record_id, key, scope, justification: 'User asked to forget their name',
+    idempotency_key: 'a9bb9bec-b4fa-43ea-b8cc-1869dae20a26',
+  } });
+  const forgetPending = forget.structuredContent;
+  assert.equal(forgetPending.status, 'pending');
+  assert.equal(forgetPending.requested.memory_id, memory_id);
+  assert.equal(forgetPending.requested.expected_version, version);
+  assert.equal(lucy.approve(forgetPending.id).status, 200);
+  const status = await mcp.callTool({
+    name: 'memory_proposal_status', arguments: { proposal_id: forgetPending.id },
+  });
+  assert.equal(status.structuredContent.status, 'approved');
+  assert.equal(status.structuredContent.result.memory_id, memory_id);
+  assert.equal(status.structuredContent.result.memory_version, forgetPending.requested.expected_version + 1);
+  const afterForget = await mcp.callTool({ name: 'memory_recall', arguments: recallWithIdentity });
+  assert.deepEqual(afterForget.structuredContent.results, []);
 });

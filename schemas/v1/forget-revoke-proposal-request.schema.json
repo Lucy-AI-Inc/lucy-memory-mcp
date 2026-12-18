@@ -7,7 +7,9 @@
       "$ref": "https://schemas.trylucy.ai/agent-memory/v1/common.schema.json#/$defs/idempotencyKey"
     },
     "justification": {
-      "$ref": "https://schemas.trylucy.ai/agent-memory/v1/common.schema.json#/$defs/justification"
+      "$ref": "https://schemas.trylucy.ai/agent-memory/v1/common.schema.json#/$defs/justification",
+      "pattern": "\\S",
+      "type": "string"
     },
     "key": {
       "$ref": "https://schemas.trylucy.ai/agent-memory/v1/common.schema.json#/$defs/key"

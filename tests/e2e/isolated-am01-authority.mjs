@@ -89,8 +89,10 @@ export function createIsolatedAm01Authority({ token = 'test-token', now = () => 
       return { status: 200, body: proposal };
     }
     const live = active.get(proposal.requested.memory_id);
-    if (!live || live.status !== 'active') return { status: 404, body: errorEnvelope('not_found_or_not_visible', mint('req')) };
-    if (live.version !== proposal.requested.expected_version) return { status: 409, body: errorEnvelope('version_conflict', mint('req')) };
+    if (!live) return { status: 404, body: errorEnvelope('not_found_or_not_visible', mint('req')) };
+    if (live.status !== 'active' || live.version !== proposal.requested.expected_version) {
+      return { status: 409, body: errorEnvelope('version_conflict', mint('req')) };
+    }
     if (live.key !== proposal.requested.key || live.kind !== proposal.requested.kind) {
       return { status: 409, body: errorEnvelope('conflict', mint('req')) };
     }
@@ -103,7 +105,7 @@ export function createIsolatedAm01Authority({ token = 'test-token', now = () => 
       kind: live.kind,
       scope: live.scope,
       content: proposal.content,
-      status: 'active',
+      status: { replace: 'active', forget: 'forgotten', revoke: 'revoked' }[proposal.operation],
       proposal_id: proposal.id,
       updated_at: stamp,
     };
@@ -137,6 +139,7 @@ export function createIsolatedAm01Authority({ token = 'test-token', now = () => 
       }).slice(0, body.limit ?? 3);
       const results = canonical ? rows.map((row) => ({
         record_id: row.id,
+        ...(body.include_identity === true && { memory_id: row.id }),
         key: row.key,
         kind: row.kind,
         scope: row.scope,
@@ -155,6 +158,7 @@ export function createIsolatedAm01Authority({ token = 'test-token', now = () => 
       })) : rows.map((row) => ({
         schema_version: row.schema_version,
         id: row.id,
+        ...(body.include_identity === true && { memory_id: row.id }),
         version: row.version,
         key: row.key,
         kind: row.kind,
@@ -195,6 +199,12 @@ export function createIsolatedAm01Authority({ token = 'test-token', now = () => 
         send(res, 200, prior.proposal);
         return;
       }
+      const retiring = body.operation === 'forget' || body.operation === 'revoke';
+      const target = active.get(body.memory_id ?? body.record_id);
+      if (retiring && (target?.status !== 'active' || target.scope.kind !== body.scope.kind || target.scope.id !== body.scope.id)) {
+        send(res, 409, errorEnvelope('version_conflict', requestId));
+        return;
+      }
       const proposal = {
         schema_version: '1',
         id: mint('proposal'),
@@ -202,10 +212,10 @@ export function createIsolatedAm01Authority({ token = 'test-token', now = () => 
         operation: body.operation,
         status: 'pending',
         requested: {
-          memory_id: body.memory_id,
-          expected_version: body.expected_version,
+          memory_id: retiring ? target.id : body.memory_id,
+          expected_version: retiring ? target.version : body.expected_version,
           key: body.key,
-          kind: body.kind ?? active.get(body.memory_id)?.kind,
+          kind: body.operation === 'create' ? body.kind : target?.kind,
           scope: body.scope,
         },
         relations: [],

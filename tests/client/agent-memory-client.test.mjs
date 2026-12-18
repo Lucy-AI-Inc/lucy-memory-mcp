@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import * as api from '../../src/client/index.mjs';
-import { toRecallRequestDto } from '../../src/client/validation.mjs';
+import { toProposalRequestDto, toRecallRequestDto } from '../../src/client/validation.mjs';
 
 const {
   AgentMemoryClient, AuthenticationFailureError, AuthorizationFailureError, InternalLucyError, InvalidKeyError,
@@ -83,12 +83,19 @@ test('canonical recall uses its strict projection operation and rejects structur
 test('canonical recall schema requires a nullable version and allows an optional memory_id', () => {
   const body = canonicalRecall();
   const request = { scope: USER, query: 'Ada' };
+  const withIdentity = { ...request, include_identity: true };
   delete body.results[0].version;
   assert.throws(() => api.validateCanonicalRecallResponse(body, request), MalformedResponseError);
   body.results[0].version = null;
   assert.equal(api.validateCanonicalRecallResponse(body, request).results[0].version, null);
+  assert.equal(api.validateCanonicalRecallResponse(body, withIdentity).results[0].version, null);
   body.results[0].memory_id = 'mem_123';
-  assert.equal(api.validateCanonicalRecallResponse(body, { ...request, include_identity: true }).results[0].memory_id, 'mem_123');
+  assert.throws(() => api.validateCanonicalRecallResponse(body, withIdentity), MalformedResponseError);
+  body.results[0].version = 3;
+  assert.equal(api.validateCanonicalRecallResponse(body, withIdentity).results[0].memory_id, 'mem_123');
+  for (const input of [request, { ...request, include_identity: false }]) {
+    assert.throws(() => api.validateCanonicalRecallResponse(body, input), MalformedResponseError);
+  }
 });
 
 test('canonical recall validates public identity and positive versions', async () => {
@@ -105,7 +112,7 @@ test('canonical recall validates public identity and positive versions', async (
   await assert.rejects(client.recallCanonical(request), MalformedResponseError);
 });
 
-test('forget and revoke require record_id without whitespace and at most 256 UTF-16 code units', () => {
+test('forget and revoke require a valid record_id and non-blank justification', () => {
   const { key, scope, justification, idempotency_key } = create();
   const limit = '\u{1F600}'.repeat(128);
   for (const operation of ['forget', 'revoke']) {
@@ -114,7 +121,17 @@ test('forget and revoke require record_id without whitespace and at most 256 UTF
     for (const record_id of ['   ', 'rec 1', `${limit}a`]) {
       assert.throws(() => api.validateProposalRequest({ ...request, record_id }), ValidationFailureError);
     }
+    for (const justification of ['   ', '\u00a0']) {
+      assert.throws(() => api.validateProposalRequest({ ...request, record_id: limit, justification }), ValidationFailureError);
+    }
   }
+});
+
+test('forget rejects non-enumerable content before building the proposal DTO', () => {
+  const { key, scope, justification, idempotency_key } = create();
+  const request = { operation: 'forget', record_id: 'rec_1', key, scope, justification, idempotency_key };
+  Object.defineProperty(request, 'content', { value: 'new' });
+  assert.throws(() => toProposalRequestDto(request), ValidationFailureError);
 });
 
 test('approved forget and revoke require the next memory version', () => {
@@ -131,12 +148,19 @@ test('approved forget and revoke require the next memory version', () => {
   }
 });
 
-test('v1 recall binds the optional memory_id to the receipt', () => {
+test('v1 recall requires identity opt-in and binds memory_id to the receipt', () => {
   const body = fixture('positive/recall-response');
+  const request = { query: 'indentation', scope: body.scope };
+  const withIdentity = { ...request, include_identity: true };
+  body.results[0].version = 3;
+  body.results[0].receipt.memory_version = 3;
   body.results[0].memory_id = body.results[0].id;
-  assert.equal(api.validateRecallResponse(body), body);
+  assert.equal(api.validateRecallResponse(body, withIdentity), body);
+  for (const input of [request, { ...request, include_identity: false }]) {
+    assert.throws(() => api.validateRecallResponse(body, input), MalformedResponseError);
+  }
   body.results[0].memory_id = 'mem_other';
-  assert.throws(() => api.validateRecallResponse(body), MalformedResponseError);
+  assert.throws(() => api.validateRecallResponse(body, withIdentity), MalformedResponseError);
 });
 
 test('canonical recall accepts semantic matches ranked by the Lucy API', async () => {
