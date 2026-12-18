@@ -120,15 +120,16 @@ test('forget and revoke require a valid record_id and non-blank justification', 
     const request = { operation, key, scope, justification, idempotency_key, record_id: 'rec_\u{1F600}' };
     assert.equal(api.validateProposalRequest(request), request);
     assert.equal(api.validateProposalRequest({ ...request, record_id: limit, source_ref: limit }).record_id, limit);
-    for (const source_ref of [undefined, `${limit}a`]) {
+    for (const source_ref of [undefined, '\uD800', '\uDFFF', `${limit}a`]) {
       assert.throws(() => api.validateProposalRequest({ ...request, source_ref }), ValidationFailureError);
     }
-    for (const record_id of ['', '   ', 'rec 1', `${limit}a`]) {
+    for (const record_id of ['', '   ', 'rec 1', 'rec_1\n', '\ufeff', '\uD800', '\uDFFF', `${limit}a`]) {
       assert.throws(() => api.validateProposalRequest({ ...request, record_id }), ValidationFailureError);
     }
-    for (const justification of ['   ', '\u00a0']) {
+    for (const justification of ['   ', '\u00a0', '\ufeff']) {
       assert.throws(() => api.validateProposalRequest({ ...request, justification }), ValidationFailureError);
     }
+    assert.throws(() => api.validateProposalRequest({ ...request, idempotency_key: 'urn:uuid:55e44192-3bb3-44b9-a383-2a7788bf63ec' }), ValidationFailureError);
   }
 });
 

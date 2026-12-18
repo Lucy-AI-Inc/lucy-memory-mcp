@@ -45,6 +45,7 @@ function bounded(value, label, { min = 1, max, bytes } = {}) {
   if (typeof value !== 'string' || [...value].length < min || (max !== undefined && [...value].length > max)) {
     throw new ValidationFailureError(`${label} must contain ${min} to ${max ?? 'unlimited'} Unicode scalars.`);
   }
+  if (!value.isWellFormed()) throw new ValidationFailureError(`${label} must contain valid Unicode scalars.`);
   if (bytes !== undefined && Buffer.byteLength(value) > bytes) throw new ValidationFailureError(`${label} exceeds ${bytes} UTF-8 bytes.`);
 }
 function unique(value, label, max, validate) {
@@ -114,7 +115,7 @@ export function validateProposalRequest(request) {
     }
     if (Object.hasOwn(request, 'record_id')) {
       bounded(request.record_id, 'record_id', { max: 256 });
-      if (!/^\S+$/.test(request.record_id)) throw new ValidationFailureError('record_id must not contain whitespace.');
+      if (!/^[^\s\ufeff]+$/.test(request.record_id)) throw new ValidationFailureError('record_id must not contain whitespace.');
     } else if (typeof request.memory_id !== 'string' || !MEMORY.test(request.memory_id)) throw new ValidationFailureError('memory_id must be valid.');
   } else throw new ValidationFailureError('operation must be create, replace, forget or revoke.');
   return request;
