@@ -63,7 +63,7 @@ npm ci
 npm run test:mcp
 ```
 
-For [one-step stdio setup](docs/clients.md#one-step-install), run `node src/mcp/bin.mjs install --client claude`. Use `claude` for Claude Code, `cursor` for Cursor, or `codex` for Codex (`CODEX_HOME` defaults to `~/.codex`).
+For [one-step stdio setup](docs/clients.md#one-step-install), run `node src/mcp/bin.mjs install --client claude`. Use `claude` for Claude Code, `cursor` for Cursor, `codex` for Codex (`CODEX_HOME` defaults to `~/.codex`), or `hermes` for Hermes (`HERMES_HOME` defaults to `~/.hermes`).
 
 For manual stdio setup, configure your MCP host to launch this command from a source checkout:
 

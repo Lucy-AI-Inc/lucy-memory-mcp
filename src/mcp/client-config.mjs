@@ -1,10 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import { chmodSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import formats from 'ajv-formats';
+import YAML from 'yaml';
 import { normalizeBaseUrl } from '../client/http-transport.mjs';
 
-export const validAccount = (id) => typeof id === 'string' && /^(?:claude|cursor|codex)-[a-f0-9]{24}$/.test(id);
+export const validAccount = (id) => typeof id === 'string' && /^(?:claude|cursor|codex|hermes)-[a-f0-9]{24}$/.test(id);
 export const unmanaged = new Error('The lucy server is not managed by this installer. Rename it before retrying.');
 export const mismatch = new Error('Account belongs to another profile. Remove the lucy entry manually and delete its recorded credential.');
 export const baseUrlMismatch = new Error('To change the base URL, run uninstall for this client first.');
@@ -13,6 +15,7 @@ const conflicts = ['LUCY_MEMORY_TOKEN', 'LUCY_MEMORY_TRANSPORT_MODULE'];
 const managedEnv = [...conflicts, 'LUCY_MEMORY_TOKEN_SOURCE', 'LUCY_MEMORY_TOKEN_ACCOUNT',
   'LUCY_MEMORY_BASE_URL', 'LUCY_MEMORY_PERMISSIONS', 'LUCY_MEMORY_ALLOW_INSECURE_LOOPBACK'];
 const envName = (key, platform) => platform === 'win32' ? key.toUpperCase() : key;
+const validEnvName = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const PUBLIC_PERMISSIONS = new Set(['memory:read', 'memory:propose']);
 
 export function parsePermissions(value) {
@@ -111,11 +114,252 @@ export function editJson(text, entry, account, platform) {
   return text.slice(0, at) + add + comma + text.slice(at);
 }
 
+const encode = (value) => JSON.stringify(value).replace(/[\x7F-\x9F\u2028\u2029\uFFFE\uFFFF]/g,
+  (ch) => `\\u${ch.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0')}`);
+
+function applyEdits(text, edits) {
+  for (const [start, end, raw] of edits.sort((a, b) => b[0] - a[0] || b[1] - a[1])) {
+    text = text.slice(0, start) + raw + text.slice(end);
+  }
+  return text;
+}
+
+const invalid = new Error('Invalid or unsupported YAML');
+function parseYaml(text) {
+  if (/\r(?!\n)|[\x00-\x08\x0B\x0C\x0E-\x1F\x7F-\x9F\u2028\u2029\uFFFE\uFFFF]/.test(text)) throw invalid;
+  const document = YAML.parseDocument(text, { uniqueKeys: true, strict: true, maxAliasCount: 0, keepSourceTokens: true, intAsBigInt: true });
+  if (document.errors.length || document.warnings.length) throw invalid;
+  const root = document.contents, server = document.getIn(['mcp_servers', 'lucy'], true);
+  YAML.visit(document, {
+    Node(_, node) {
+      if (node.anchor || YAML.isAlias(node) || node.tag) throw invalid;
+    },
+    Pair(_, { key }, path) {
+      if (key?.type === 'PLAIN' && key.source === '<<') throw invalid;
+      if (!YAML.isScalar(key) || typeof key.value !== 'string') throw path.includes(server) ? unmanaged : invalid;
+    },
+  });
+  if (root !== null && !YAML.isMap(root)) throw invalid;
+  const servers = root?.get('mcp_servers');
+  if (root?.has('mcp_servers') && !YAML.isMap(servers)) throw invalid;
+  if (servers?.has('lucy') && (!YAML.isMap(server) || !YAML.isMap(server.get('env')))) throw unmanaged;
+  return { document, root, servers, server };
+}
+
+export function editYaml(text, entry, account, platform) {
+  const { document, root, servers, server } = parseYaml(text), edits = [], nl = text.includes('\r\n') ? '\r\n' : '\n';
+  const finalNewline = !text || text.endsWith('\n');
+  const boundaries = new Map();
+  let drop = [];
+
+  // A compact mapping can start on the same line as its parent's ':'.
+  function blockStart(offset) {
+    const line = text.lastIndexOf('\n', offset - 1) + 1;
+    return text.slice(line, offset).trim() ? offset : line;
+  }
+
+  // Collection ranges can include comments and indentation belonging to the next sibling.
+  function blockTail(node) {
+    while (YAML.isCollection(node) && !node.flow) {
+      const last = node.items.at(-1);
+      node = YAML.isPair(last) ? last.value ?? last.key : last;
+    }
+    return node;
+  }
+
+  // Other YAML readers may treat whitespace-only lines beyond the token as content.
+  const blanks = (src, at) => /^(?:[ \t]*\r?\n)*(?:[ \t]+$)?/.exec(src.slice(at))[0];
+
+  function blockEnd(node, append = false) {
+    const tail = blockTail(node), at = tail.range[1];
+    if (append && tail.srcToken?.type === 'block-scalar') return at + blanks(text, at).length;
+    if (text[at - 1] === '\n') return at;
+    const end = text.indexOf('\n', at);
+    return end < 0 ? text.length : end + 1;
+  }
+
+  function block(fields, indent) {
+    return Object.entries(fields).map(([key, value]) => {
+      const label = Array.isArray(fields) ? '-' : `${key}:`;
+      const nested = typeof value === 'object' && Object.keys(value).length;
+      return indent + label + (nested ? nl + block(value, indent + '  ') : ' ' + encode(value));
+    }).join(nl);
+  }
+
+  function add(node, fields, prepend = false) {
+    if (!Object.keys(fields).length) return;
+    if (node?.flow) {
+      const append = Array.isArray(fields) && node.items.length;
+      const at = append ? node.items.at(-1).range[1] : node.range[0] + 1;
+      const raw = encode(fields).slice(1, -1), comma = node.items.length ? ',' : '';
+      edits.push([at, at, append ? comma + raw : raw + comma]);
+    } else {
+      const indent = ' '.repeat(node?.srcToken.indent ?? 0);
+      // Appending a line break can change the value of an unterminated block scalar.
+      if (prepend || (!finalNewline && YAML.isMap(node))) {
+        const at = blockStart(node.srcToken.offset), inline = at === node.srcToken.offset ? indent : '';
+        edits.push([at, at, block(fields, indent).slice(inline.length) + nl + inline]);
+        return;
+      }
+      const at = node ? blockEnd(node, true) : text.length;
+      const prefix = at && text[at - 1] !== '\n' ? nl : '';
+      const suffix = at === text.length && !finalNewline ? '' : nl;
+      edits.push([at, at, prefix + block(fields, indent) + suffix]);
+    }
+  }
+
+  function remove(node, i, kept) {
+    const item = node.items[i], value = YAML.isPair(item) ? item.value : item;
+    const tokens = node.srcToken.items, marker = tokens[i].start.find((t) => t.type === 'explicit-key-ind' || t.type === 'seq-item-ind');
+    const start = marker?.offset ?? (item.key ?? item).range[0];
+    let end = node.flow ? value.range[1] : blockEnd(value);
+    const comments = [...tokens[i].start, ...(tokens[i].sep ?? []), ...(value.srcToken.props ?? value.srcToken.end ?? [])]
+      .filter((t) => t.type === 'comment' && t.offset >= start && t.offset < end);
+    const indent = ' '.repeat(node.srcToken.indent);
+    if (node.flow) {
+      // Until the first retained item, consume the following comma rather than the preceding one.
+      const comma = tokens[kept ? i : i + 1]?.start.find((t) => t.type === 'comma');
+      if (comma) {
+        const after = comma.offset + 1;
+        edits.push([comma.offset, kept && /^[ \t]*$/.test(text.slice(after, start)) ? start : after, '']);
+      }
+      edits.push([start, end, comments.map((t) => ` ${t.source}${nl}${indent}  `).join('')]);
+    } else {
+      const from = blockStart(start), inline = from === start;
+      let keep = comments.map((t) => ' '.repeat(t.indent) + t.source + nl).join('');
+      if (node === servers && node.items.length === 1) {
+        if (inline) keep = '{}' + keep;
+        else {
+          const pair = root.items.find(({ key }) => key.value === 'mcp_servers');
+          const at = pair.srcToken.sep.find((t) => t.type === 'map-value-ind').offset + 1;
+          edits.push([at, at, ' {}']);
+        }
+      }
+      if (inline && !keep && node === servers && node.items[i + 1]?.key.range[0] === end + indent.length) end += indent.length;
+      else if (inline && text[end - 1] === '\n' && !keep.endsWith('\n')) keep += nl;
+      const previous = YAML.isPair(kept) && blockTail(kept.value);
+      if (previous?.srcToken?.type === 'block-scalar') boundaries.set(kept.key.value, previous);
+      edits.push([from, end, keep]);
+    }
+  }
+
+  function replace(node, value) {
+    if (node.value === value) return;
+    const [start, end] = node.range;
+    // A block scalar owns its header comment and final line break.
+    const suffix = node.srcToken.props?.slice(1).map((t) => t.source).join('') ?? '';
+    edits.push([start, end, encode(value) + suffix]);
+  }
+
+  const env = server?.get('env');
+  if (server) {
+    const string = (node) => YAML.isScalar(node) && typeof node.value === 'string' && !node.value.includes('\0');
+    const args = server.get('args');
+    if (['x_lucy_memory_artifact', 'url', 'headers', 'http_headers', 'bearer_token_env_var'].some((key) => server.has(key))
+        || (server.has('command') && !string(server.get('command', true)))
+        || (server.has('args') && (!YAML.isSeq(args) || !args.items.every(string)))) throw unmanaged;
+    const values = Object.create(null);
+    for (const { key, value } of env.items) {
+      if (!validEnvName.test(key.value) || !string(value)) throw unmanaged;
+      values[key.value] = value.value;
+    }
+    drop = checkEnv(values, entry, account, platform);
+    if (!entry) {
+      const index = servers.items.findIndex(({ key }) => key.value === 'lucy');
+      remove(servers, index, servers.items[index - 1]);
+    } else {
+      let kept;
+      for (const [i, { key }] of env.items.entries()) {
+        if (drop.includes(key.value)) remove(env, i, kept);
+        else kept = env.items[i];
+      }
+      const fields = { command: entry.command };
+      if (!args) fields.args = entry.args;
+      else {
+        for (const [i, arg] of args.items.entries()) {
+          if (i < entry.args.length) replace(arg, entry.args[i]);
+          else remove(args, i, entry.args.length > 0);
+        }
+        add(args, entry.args.slice(args.items.length));
+      }
+      for (const [node, vars] of [[server, fields], [env, entry.env]]) {
+        const missing = {};
+        for (const [key, value] of Object.entries(vars)) {
+          if (node.has(key)) replace(node.get(key, true), value);
+          else missing[key] = value;
+        }
+        add(node, missing, true);
+      }
+    }
+  } else if (!entry) return text;
+  else add(servers ?? root, servers ? { lucy: entry } : { mcp_servers: { lucy: entry } });
+  let output = applyEdits(text, edits);
+  if (output !== text) {
+    function sameSource(node, next) {
+      if (node.srcToken?.type !== next.srcToken?.type) return false;
+      if (node.srcToken?.type !== 'block-scalar') return node.srcToken?.source === next.srcToken?.source;
+      if (text.slice(node.range[0], node.range[1]) !== output.slice(next.range[0], next.range[1])) return false;
+      const before = blanks(text, node.range[1]), after = blanks(output, next.range[1]);
+      if (before === after) return true;
+      const header = node.srcToken.props[0].source;
+      if (header.includes('+') || !after.startsWith(before)) return false;
+      // PyYAML treats spaces beyond an explicit indent as content even outside the token.
+      const indicator = header.match(/\d/);
+      if (!indicator) return true;
+      const indent = node.srcToken.indent + Number(indicator[0]);
+      return after.slice(before.length).split(/\r?\n/).every((line) => line.length <= indent);
+    }
+
+    let after = parseYaml(output);
+    const fixes = [];
+    for (const [key, previous] of boundaries) {
+      const map = entry ? after.server.get('env') : after.servers;
+      const next = blockTail(map.get(key, true));
+      if (next?.srcToken?.type !== 'block-scalar' || sameSource(previous, next)) continue;
+      // Keep the original blank lines, removing only those exposed by the deletion.
+      const at = next.range[0] + (blockEnd(previous, true) - previous.range[0]);
+      const end = at + blanks(output, at).length;
+      const space = /^[ \t]+(?=#)/.exec(output.slice(end, next.range[1]))?.[0] ?? '';
+      if (end > at || space) fixes.push([at, end + space.length, space ? ' '.repeat(map.srcToken.indent) : '']);
+    }
+    if (fixes.length) {
+      output = applyEdits(output, fixes);
+      after = parseYaml(output);
+    }
+    const expected = document.toJS() ?? {};
+    const hosts = expected.mcp_servers ??= {};
+    if (entry) {
+      const env = { ...hosts.lucy?.env, ...entry.env };
+      for (const key of drop) delete env[key];
+      hosts.lucy = { ...hosts.lucy, ...entry, env };
+    } else delete hosts.lucy;
+    if (!isDeepStrictEqual(expected, after.document.toJS())) throw invalid;
+
+    // Equal parsed values can hide changes to scalar spelling or chomping.
+    function checkSources(node, next) {
+      if (YAML.isMap(node)) {
+        const pairs = new Map(next.items.map((pair) => [pair.key.value, pair]));
+        for (const { key, value } of node.items) {
+          if ((!entry && value === server) || (node === env && drop.includes(key.value))) continue;
+          const pair = pairs.get(key.value);
+          checkSources(key, pair.key);
+          if ((node === server && ['command', 'args'].includes(key.value))
+              || (node === env && Object.hasOwn(entry.env, key.value))) continue;
+          checkSources(value, pair.value);
+        }
+      } else if (YAML.isSeq(node)) {
+        node.items.forEach((item, i) => checkSources(item, next.items[i]));
+      } else if (YAML.isScalar(node) && !sameSource(node, next)) throw invalid;
+    }
+    checkSources(root, after.root);
+  }
+  return output;
+}
+
 export function editToml(text, entry, account, platform) {
   // Consume complete statements: a multiline value can contain convincing table headers.
   const invalid = new Error('Invalid or unsupported TOML'), offset = () => text.length - rest.length;
   const root = new Map(), nl = text.match(/\r?\n/)?.[0] ?? '\n', edits = [];
-  const validEnvName = /^[A-Za-z_][A-Za-z0-9_]*$/;
   const finalNewline = !text || text.endsWith('\n');
   const space = /^(?:[ \t\r\n]|#[^\r\n]*)+/, maxDepth = 80; // Codex limits both dotted keys and nested values.
   let rest = text, scope = root, table = [], owned = false, output = '', depth = 0;
@@ -288,7 +532,6 @@ export function editToml(text, entry, account, platform) {
     const missing = session.filter((name) => !seen.has(name)), at = forwarded.start + 1;
     if (missing.length) edits.push([at, at, JSON.stringify(missing).slice(1, -1) + (seen.size ? ',' : '')]);
   } else if (session.length) fields.env_vars = session;
-  const encode = (value) => JSON.stringify(value).replaceAll('\x7f', '\\u007F');
   for (const [node, suffix, values] of [[server, '', fields], [env, '.env', vars]]) {
     const inline = node?.value instanceof Map;
     let missing = '';
@@ -316,8 +559,6 @@ export function editToml(text, entry, account, platform) {
     else if (node?.to === undefined) text += (text && !text.endsWith('\n') ? nl : '') + `[mcp_servers.lucy${suffix}]${nl}` + missing;
     else edits.push([node.to, node.to, (node.to === text.length && !text.endsWith('\n') ? nl : '') + missing]);
   }
-  for (const [start, end, raw] of edits.sort((a, b) => b[0] - a[0] || b[1] - a[1])) {
-    text = text.slice(0, start) + raw + text.slice(end);
-  }
+  text = applyEdits(text, edits);
   return finalNewline ? text : text.replace(/\r?\n$/, '');
 }

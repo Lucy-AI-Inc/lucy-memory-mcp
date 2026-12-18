@@ -14,7 +14,7 @@ Keep `LUCY_MEMORY_TOKEN` in the host's secret store or protected process environ
 
 ## One-step install
 
-Quit the client, then run `lucy-memory-mcp install --client claude`. Use `claude` for Claude Code, `cursor` for Cursor, or `codex` for Codex. Codex uses `~/.codex/config.toml` unless `CODEX_HOME` specifies an absolute config directory.
+Quit the client, then run `lucy-memory-mcp install --client claude`. Use `claude` for Claude Code, `cursor` for Cursor, `codex` for Codex, or `hermes` for Hermes. Codex uses `~/.codex/config.toml` unless `CODEX_HOME` specifies an absolute config directory. Hermes uses `~/.hermes/config.yaml` unless `HERMES_HOME` specifies an absolute config directory.
 
 Enter your API key at the hidden prompt or pipe it from a secret manager on stdin. Never pass it as an argument. The installer uses macOS Keychain, Linux `secret-tool` or Windows current-user DPAPI. If unavailable, configure stdio manually with `LUCY_MEMORY_TOKEN` in the host environment. At startup, an inherited `LUCY_MEMORY_TOKEN` takes precedence over the stored key.
 
@@ -75,7 +75,7 @@ The canonical, vendor-neutral instructions are in [`.github/skills/lucy-memory-f
 |---|---|
 | GitHub Copilot | Run `installCopilotRepositorySkill(repositoryRoot)` from `@trylucy/agent-memory/onboarding`. It idempotently writes exact canonical bytes to `.github/skills/lucy-memory-first/SKILL.md`. |
 | Grok client | Paste the canonical `SKILL.md` body into the workspace or agent custom instructions. Keep the title and rules; YAML front matter may be omitted when the field accepts plain instructions only. |
-| Hermes | Install the Lucy MCP entry with `installHermesLucyConfig`. Lucy surfaces the canonical skill as MCP server `instructions` and canonical-derived tool metadata. The installer does not guess a native skills path; copy the canonical directory only when the host defines a supported target. |
+| Hermes | Use the [one-step install or pinned artifact](hermes.md). Lucy surfaces the canonical skill as MCP server `instructions` and canonical-derived tool metadata. The installer does not guess a native skills path; copy the canonical directory only when the host defines a supported target. |
 | Generic instruction-only host | Paste the canonical `SKILL.md` body into persistent project instructions. YAML front matter may be omitted. |
 
 The npm package includes the canonical file at `node_modules/@trylucy/agent-memory/.github/skills/lucy-memory-first/SKILL.md`, so adapters can copy it without fetching a second source.
@@ -124,6 +124,6 @@ Never paste a credential into a tool argument, memory, justification, log, issue
 
 ## Disconnect
 
-Remove the Lucy server entry from the host and revoke the credential in Lucy. For Hermes, use the package's uninstall helper so unrelated YAML configuration is preserved.
+Remove the Lucy server entry from the host and revoke the credential in Lucy. For Hermes, use `lucy-memory-mcp uninstall --client hermes` for a one-step install or `uninstallHermesLucyConfig` for a pinned artifact.
 
 See [Quickstart](quickstart.md), [Troubleshooting](troubleshooting.md), and [Security](security.md).

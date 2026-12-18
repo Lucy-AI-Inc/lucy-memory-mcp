@@ -1,16 +1,16 @@
 import { createHash } from 'node:crypto';
-import { closeSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, unlinkSync } from 'node:fs';
+import { closeSync, constants, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, unlinkSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { AgentMemoryClient } from '../client/client.mjs';
 import { createLucyHttpTransport } from '../client/http-transport.mjs';
-import { baseUrlMismatch, editJson, editToml, invalidPermissions, mismatch, unmanaged, writeAtomic } from './client-config.mjs';
+import { baseUrlMismatch, editJson, editToml, editYaml, invalidPermissions, mismatch, unmanaged, writeAtomic } from './client-config.mjs';
 import { McpLifecycleError } from './lifecycle.mjs';
 import { invalidRoot, secureStore } from './secure-store.mjs';
 
-const usage = 'Usage: lucy-memory-mcp install --client <claude|cursor|codex> [--base-url <https URL>]\n       lucy-memory-mcp uninstall --client <claude|cursor|codex>';
+const usage = 'Usage: lucy-memory-mcp install --client <claude|cursor|codex|hermes> [--base-url <https URL>]\n       lucy-memory-mcp uninstall --client <claude|cursor|codex|hermes>';
 
 async function readToken(stdin, stderr) {
   const { isTTY, isRaw } = stdin;
@@ -46,19 +46,20 @@ export async function runInstaller([action, ...args], {
     const install = action === 'install', string = { type: 'string', multiple: true };
     const { values } = parseArgs({ args, options: { client: string, 'base-url': string } });
     const client = values.client?.[0], urls = values['base-url'] ?? [];
-    if ((!install && action !== 'uninstall') || !['claude', 'cursor', 'codex'].includes(client)
+    if ((!install && action !== 'uninstall') || !['claude', 'cursor', 'codex', 'hermes'].includes(client)
         || values.client.length !== 1 || urls.length > (install ? 1 : 0)) throw new Error(usage);
     const baseUrl = urls[0] ?? 'https://www.trylucy.ai', url = new URL(baseUrl);
     if (!/^https?:\/\//i.test(baseUrl) || /[\s?#]/.test(baseUrl) || url.username || url.password) throw new Error(usage);
     const transport = createLucyHttpTransport({ baseUrl, fetchImpl, allowInsecureLoopback: environment.LUCY_MEMORY_ALLOW_INSECURE_LOOPBACK === 'true' });
     const invalid = invalidRoot(environment, platform, client, home);
     if (invalid) return fail(`${invalid} must be an absolute path without NUL or line breaks.`);
-    const toml = client === 'codex', readError = 'Cannot read client config. Check file format and permissions.';
+    const toml = client === 'codex', yaml = client === 'hermes', readError = 'Cannot read client config. Check file format and permissions.';
     let config;
-    // Codex and Claude Code normalize parent segments before following symlinks.
-    if (toml) {
+    // Normalize parent segments before following symlinks.
+    if (toml || yaml) {
       failure = readError;
-      config = join(environment.CODEX_HOME || join(home, '.codex'), 'config.toml');
+      config = yaml ? join(environment.HERMES_HOME ?? join(home, '.hermes'), 'config.yaml')
+        : join(environment.CODEX_HOME || join(home, '.codex'), 'config.toml');
       if (install && lstatSync(dirname(config), { throwIfNoEntry: false }))
         prepareConfig(config, join(realpathSync.native(dirname(config)), basename(config)));
     }
@@ -99,14 +100,20 @@ export async function runInstaller([action, ...args], {
       const entry = install && { command: process.execPath, args: [fileURLToPath(new URL('./bin.mjs', import.meta.url))], env };
       const stat = lstatSync(path, { throwIfNoEntry: false });
       if (stat && !stat.isFile()) throw new Error(failure);
-      if (stat && platform !== 'win32' && !(stat.mode & 0o222)) {
-        failure = 'Client config is read-only.';
-        throw new Error(failure);
+      if (stat) {
+        let readOnly = !(stat.mode & 0o222);
+        try { closeSync(openSync(path, constants.O_WRONLY | (constants.O_NOFOLLOW ?? 0))); }
+        catch { readOnly = true; }
+        if (readOnly) {
+          failure = 'Client config is read-only.';
+          throw new Error(failure);
+        }
       }
-      const raw = stat ? new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(readFileSync(path)) : toml ? '' : '{}\n';
+      const raw = stat ? new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(readFileSync(path)) : toml || yaml ? '' : '{}\n';
       const bom = raw.startsWith('\uFEFF') ? '\uFEFF' : '', text = raw.slice(bom.length);
       if (toml) failure = 'Invalid or unsupported TOML. Check the client config and use [mcp_servers.lucy] for Lucy.';
-      const updated = (toml ? editToml : editJson)(text, entry, account, platform);
+      if (yaml) failure = 'Invalid or unsupported YAML. Check the client config and use mcp_servers.lucy for Lucy.';
+      const updated = (toml ? editToml : yaml ? editYaml : editJson)(text, entry, account, platform);
       return { account, stat, bom, text, updated };
     }
     const { account, stat, bom, text, updated } = prepareConfig(path, resolved);
