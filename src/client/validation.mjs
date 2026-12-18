@@ -109,12 +109,13 @@ export function validateProposalRequest(request) {
   } else if (request.operation === 'forget' || request.operation === 'revoke') {
     commonProposal(request, new Set(['operation', 'record_id', 'memory_id', 'key', 'scope', 'justification', 'idempotency_key', 'source_ref']));
     if (!/\S/.test(request.justification)) throw new ValidationFailureError('justification must contain non-whitespace text.');
+    if (request.source_ref?.length > 256) throw new ValidationFailureError('source_ref must not exceed 256 UTF-16 code units.');
     if (Object.hasOwn(request, 'record_id') === Object.hasOwn(request, 'memory_id')) {
       throw new ValidationFailureError('Provide exactly one of record_id or memory_id.');
     }
     if (Object.hasOwn(request, 'record_id')) {
-      if (typeof request.record_id !== 'string' || request.record_id.length > 256 || !/^\S+$/.test(request.record_id)) {
-        throw new ValidationFailureError('record_id must be a non-empty string without whitespace, at most 256 UTF-16 code units.');
+      if (typeof request.record_id !== 'string' || !/^[^\s\u{10000}-\u{10FFFF}]{1,256}$/u.test(request.record_id)) {
+        throw new ValidationFailureError('record_id must contain 1 to 256 non-whitespace BMP characters.');
       }
     } else if (typeof request.memory_id !== 'string' || !MEMORY.test(request.memory_id)) throw new ValidationFailureError('memory_id must be valid.');
   } else throw new ValidationFailureError('operation must be create, replace, forget or revoke.');

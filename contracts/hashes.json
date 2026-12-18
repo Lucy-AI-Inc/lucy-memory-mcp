@@ -5,12 +5,12 @@
     "sha256": "c4e0df7383d34aaf3447c7452c94ee713170b3075968c34d77fb7872d46968d0"
   },
   "schemas": {
-    "schemas/canonical-recall/response.schema.json": "16a463b7c9f43d2aa7dfa4b8c8eed4f0ea3b9eac30cda06be214b59237fd475a",
+    "schemas/canonical-recall/response.schema.json": "9967d0fcae8d71ebde956db19db09c7cd683c4c5d32d2ee49388cc819f45f7ab",
     "schemas/v1/common.schema.json": "2b84bbb652bb5ea05e53b64eb81ce2f71eea6a038cf88b0c224c126493e55c02",
     "schemas/v1/contract-document.schema.json": "203da7d4e3b4aef30093a6901e2075e9b0e2f0a2a51438e46a8754996980f041",
     "schemas/v1/create-proposal-request.schema.json": "cc0c90de7243f9f1a7040831d0ddaa644d896747c567b79c340fb42a64fc3637",
     "schemas/v1/error.schema.json": "07dac4fea8be5ce2c09ee2b5924e870d353645ff83fca66bf657018c57b43b23",
-    "schemas/v1/forget-revoke-proposal-request.schema.json": "13018a3dc7b575b0d1c4a745503df6f4471eeb5c2fcc8b305eb24251a8a438ef",
+    "schemas/v1/forget-revoke-proposal-request.schema.json": "84cc3b2991df3e05e14c8c37528e7b31b62c4936e7812a3e98800c71fa539e96",
     "schemas/v1/memory-version-state.schema.json": "09353978ddca519bc6238306c466be1ec6994248f04071562537658bac76567c",
     "schemas/v1/memory.schema.json": "ee7d9f592efae3a11e90bb31ef8368b8e58321e322088a5b4d8483e31d45850a",
     "schemas/v1/proposal-status.schema.json": "1ea46230a1c206c62feac43174c7a431964ff36cf06cf26825f7525db62c24fc",

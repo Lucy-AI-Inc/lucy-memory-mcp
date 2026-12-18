@@ -114,11 +114,12 @@ test('canonical recall validates public identity and positive versions', async (
 
 test('forget and revoke require a valid record_id and non-blank justification', () => {
   const { key, scope, justification, idempotency_key } = create();
-  const limit = '\u{1F600}'.repeat(128);
+  const limit = '\u754c'.repeat(256);
   for (const operation of ['forget', 'revoke']) {
     const request = { operation, key, scope, justification, idempotency_key };
     assert.equal(api.validateProposalRequest({ ...request, record_id: limit }).record_id, limit);
-    for (const record_id of ['   ', 'rec 1', `${limit}a`]) {
+    assert.throws(() => api.validateProposalRequest({ ...request, record_id: limit, source_ref: '\u{1F600}'.repeat(128) + 'a' }), ValidationFailureError);
+    for (const record_id of ['', '   ', 'rec 1', `${limit}a`, '\u{1F600}']) {
       assert.throws(() => api.validateProposalRequest({ ...request, record_id }), ValidationFailureError);
     }
     for (const justification of ['   ', '\u00a0']) {

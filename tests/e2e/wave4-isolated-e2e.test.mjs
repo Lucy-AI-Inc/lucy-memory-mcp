@@ -153,4 +153,27 @@ test('Wave 4 isolated E2E: MCP client, HTTP transport, AM-01 authority', async (
   assert.equal(status.structuredContent.result.memory_version, forgetPending.requested.expected_version + 1);
   const afterForget = await mcp.callTool({ name: 'memory_recall', arguments: recallWithIdentity });
   assert.deepEqual(afterForget.structuredContent.results, []);
+
+  const second = await mcp.callTool({ name: 'memory_propose', arguments: {
+    operation: 'create', key: 'profile.color', kind: 'preference', scope: USER,
+    content: 'Blue', justification: 'User stated preferred color',
+    idempotency_key: 'a6072b2f-c57e-40a5-972a-a4bd1b1e8fe3',
+  } });
+  assert.equal(lucy.approve(second.structuredContent.id).status, 200);
+  const recallColor = { query: 'color', scope: USER, keys: ['profile.color'], include_identity: true };
+  const [color] = (await mcp.callTool({ name: 'memory_recall', arguments: recallColor })).structuredContent.results;
+  const revoke = await mcp.callTool({ name: 'memory_propose', arguments: {
+    operation: 'revoke', memory_id: color.memory_id, key: color.key, scope: color.scope,
+    justification: 'User withdrew their color preference',
+    idempotency_key: '654bbdff-5767-469e-987e-d419a5c4ad2f',
+  } });
+  const revokePending = revoke.structuredContent;
+  assert.equal(revokePending.requested.expected_version, color.version);
+  assert.equal(lucy.approve(revokePending.id).status, 200);
+  const revoked = await mcp.callTool({ name: 'memory_proposal_status', arguments: { proposal_id: revokePending.id } });
+  assert.equal(revoked.structuredContent.status, 'approved');
+  assert.equal(revoked.structuredContent.result.memory_id, color.memory_id);
+  assert.equal(revoked.structuredContent.result.memory_version, revokePending.requested.expected_version + 1);
+  const afterRevoke = await mcp.callTool({ name: 'memory_recall', arguments: recallColor });
+  assert.deepEqual(afterRevoke.structuredContent.results, []);
 });

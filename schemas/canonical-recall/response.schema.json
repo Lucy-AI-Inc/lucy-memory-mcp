@@ -39,6 +39,8 @@
       "type": "object",
       "additionalProperties": false,
       "required": ["record_id", "key", "kind", "scope", "content", "status", "persisted", "approval_status", "version", "provenance"],
+      "if": { "properties": { "version": { "type": "null" } }, "required": ["version"] },
+      "then": { "not": { "properties": { "memory_id": true }, "required": ["memory_id"] } },
       "properties": {
         "record_id": { "type": "string", "minLength": 1, "maxLength": 256 },
         "memory_id": { "type": "string", "pattern": "^mem_[A-Za-z0-9_-]+$" },
