@@ -58,7 +58,7 @@ export async function runInstaller([action, ...args], {
     // Normalize parent segments before following symlinks.
     if (toml || yaml) {
       failure = readError;
-      config = yaml ? join(environment.HERMES_HOME || join(home, '.hermes'), 'config.yaml')
+      config = yaml ? join(environment.HERMES_HOME ?? join(home, '.hermes'), 'config.yaml')
         : join(environment.CODEX_HOME || join(home, '.codex'), 'config.toml');
       if (install && lstatSync(dirname(config), { throwIfNoEntry: false }))
         prepareConfig(config, join(realpathSync.native(dirname(config)), basename(config)));

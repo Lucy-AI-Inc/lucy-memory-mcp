@@ -567,18 +567,30 @@ test('Hermes keeps blank lines and comments out of preceding block scalars on un
     }
   }
 });
-test('Hermes rejects a valid YAML edit that changes an unrelated large integer', (t) => {
+test('Hermes uninstall keeps whitespace-only lines out of empty explicitly indented scalars', () => {
+  for (const style of ['|2', '>2']) {
+    const before = `mcp_servers:\n  other:\n    env:\n      EXTRA: ${style}\n`;
+    const updated = editYaml(before + `  lucy: ${managed}\n         \n  last: {}\n`, false, account, 'linux');
+    assert.equal(updated, before + '  last: {}\n');
+    assert.equal(YAML.parse(updated).mcp_servers.other.env.EXTRA, '');
+  }
+});
+test('Hermes rejects a valid YAML edit that changes an unrelated large integer or float', (t) => {
   const { parseDocument } = YAML;
   t.mock.method(YAML, 'parseDocument', (text, options) => parseDocument(
     text.includes('lucy:') ? text : text.replace('9007199254740992', '9007199254740993'), options));
-  const before = `count: 9007199254740992\nmcp_servers:\n  lucy: ${managed}\n`;
-  assert.throws(() => editYaml(before, false, account, 'linux'), /Invalid or unsupported YAML/);
+  for (const number of ['9007199254740992', '9007199254740992.00']) {
+    const before = `count: ${number}\nmcp_servers:\n  lucy: ${managed}\n`;
+    assert.throws(() => editYaml(before, false, account, 'linux'), /Invalid or unsupported YAML/);
+  }
 });
 test('Hermes preserves the explicit parent indicator when editing compact server mappings', () => {
   const prefix = '? mcp_servers\n: ';
   const installed = editYaml(prefix + 'other: {}', hermesEntry, account, 'linux');
   assert.ok(installed.endsWith('other: {}'));
   assert.deepEqual(YAML.parse(installed).mcp_servers, { lucy: hermesEntry, other: {} });
+  const commented = '\n  # other\n  other: {}';
+  assert.equal(editYaml(prefix + `lucy: ${managed}` + commented, false, account, 'linux'), prefix + commented);
   for (const suffix of ['', '\n  other: {}']) {
     const updated = editYaml(prefix + `lucy: ${managed}` + suffix, false, account, 'linux');
     assert.equal(updated, prefix + (suffix ? 'other: {}' : '{}'));
@@ -833,6 +845,15 @@ test('Claude isolates keys by profile and retries cleanup after a failed clear',
   assert.ok(!read(path).includes(second));
   await cli(uninstall);
   assert.deepEqual(calls.slice(-2).map((c) => c.args), [['clear', ...attrs], ['search', '--all', ...attrs]]);
+});
+for (const platform of ['linux', 'win32']) test(`${platform}: empty HERMES_HOME never selects the default profile`, async (t) => {
+  const { home, options, calls, cli } = fixture(t, platform);
+  options.environment.HERMES_HOME = '';
+  for (const args of [hermes, removeHermes]) {
+    const stdin = Readable.from([key]);
+    assert.match(await cli(args, 1, stdin), /HERMES_HOME.*absolute/);
+    assert.deepEqual([stdin.readableDidRead, calls, existsSync(join(home, '.hermes'))], [false, [], false]);
+  }
 });
 test('invalid roots, arguments, piped keys and TTY store failures leave no registration', async (t) => {
   const { home, options, calls, requests, cli } = fixture(t), args = ['install', '--client', 'cursor'];

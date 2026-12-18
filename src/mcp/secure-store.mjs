@@ -11,10 +11,11 @@ export function invalidRoot(environment, platform, client, home) {
   const names = platform === 'win32' ? ['APPDATA', 'SystemRoot'] : [];
   if (client === 'claude') names.push('CLAUDE_CONFIG_DIR');
   if (client === 'codex') names.push('CODEX_HOME');
-  if (client === 'hermes') names.push('HERMES_HOME');
   // Only drive-absolute and UNC roots are longer than "C:" on Windows.
   const invalid = (path) => /[\r\n\0]/.test(path) || (platform === 'win32' ? win32.parse(path).root.length <= 2 : !isAbsolute(path));
   if (home !== undefined && invalid(home)) return 'Home';
+  if (client === 'hermes' && Object.hasOwn(environment, 'HERMES_HOME')
+      && environment.HERMES_HOME !== undefined && invalid(environment.HERMES_HOME)) return 'HERMES_HOME';
   return names.find((name) => environment[name] && invalid(environment[name]));
 }
 

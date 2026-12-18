@@ -167,8 +167,12 @@ export function editYaml(text, entry, account, platform) {
     return node;
   }
 
-  function blockEnd(node) {
-    const at = blockTail(node).range[1];
+  // Other YAML readers may treat whitespace-only lines beyond the token as content.
+  const blanks = (src, at) => /^(?:[ \t]*\r?\n)*(?:[ \t]+$)?/.exec(src.slice(at))[0];
+
+  function blockEnd(node, append = false) {
+    const tail = blockTail(node), at = tail.range[1];
+    if (append && tail.srcToken?.type === 'block-scalar') return at + blanks(text, at).length;
     if (text[at - 1] === '\n') return at;
     const end = text.indexOf('\n', at);
     return end < 0 ? text.length : end + 1;
@@ -197,7 +201,7 @@ export function editYaml(text, entry, account, platform) {
         edits.push([at, at, block(fields, indent).slice(inline.length) + nl + inline]);
         return;
       }
-      const at = node ? blockEnd(node) : text.length;
+      const at = node ? blockEnd(node, true) : text.length;
       const prefix = at && text[at - 1] !== '\n' ? nl : '';
       const suffix = at === text.length && !finalNewline ? '' : nl;
       edits.push([at, at, prefix + block(fields, indent) + suffix]);
@@ -231,7 +235,7 @@ export function editYaml(text, entry, account, platform) {
           edits.push([at, at, ' {}']);
         }
       }
-      if (inline && !keep && node === servers && text.startsWith(indent, end)) end += indent.length;
+      if (inline && !keep && node === servers && node.items[i + 1]?.key.range[0] === end + indent.length) end += indent.length;
       else if (inline && text[end - 1] === '\n' && !keep.endsWith('\n')) keep += nl;
       const previous = YAML.isPair(kept) && blockTail(kept.value);
       if (previous?.srcToken?.type === 'block-scalar') boundaries.set(kept.key.value, previous);
@@ -247,8 +251,8 @@ export function editYaml(text, entry, account, platform) {
     edits.push([start, end, encode(value) + suffix]);
   }
 
+  const env = server?.get('env');
   if (server) {
-    const env = server.get('env');
     const string = (node) => YAML.isScalar(node) && typeof node.value === 'string' && !node.value.includes('\0');
     const args = server.get('args');
     if (['x_lucy_memory_artifact', 'url', 'headers', 'http_headers', 'bearer_token_env_var'].some((key) => server.has(key))
@@ -296,12 +300,12 @@ export function editYaml(text, entry, account, platform) {
     for (const [key, previous] of boundaries) {
       const map = entry ? after.server.get('env') : after.servers;
       const next = blockTail(map.get(key, true));
-      if (next?.srcToken?.type !== 'block-scalar' || next.value === previous.value) continue;
-      // Only adjust lines the scalar actually absorbed after removal.
-      const at = next.range[0] + (previous.range[1] - previous.range[0]);
-      const [gap, blanks, space] = /^((?:[ \t]*\r?\n)*)([ \t]+(?=#))?/.exec(output.slice(at, next.range[1]));
-      const keep = space && !previous.srcToken.props[0].source.includes('+') ? blanks : '';
-      fixes.push([at, at + gap.length, keep + (space ? ' '.repeat(map.srcToken.indent) : '')]);
+      if (next?.srcToken?.type !== 'block-scalar') continue;
+      // Keep the original blank lines, removing only those exposed by the deletion.
+      const at = next.range[0] + (blockEnd(previous, true) - previous.range[0]);
+      const end = at + blanks(output, at).length;
+      const space = /^[ \t]+(?=#)/.exec(output.slice(end, next.range[1]))?.[0] ?? '';
+      if (end > at || space) fixes.push([at, end + space.length, space ? ' '.repeat(map.srcToken.indent) : '']);
     }
     if (fixes.length) {
       output = applyEdits(output, fixes);
@@ -315,6 +319,30 @@ export function editYaml(text, entry, account, platform) {
       hosts.lucy = { ...hosts.lucy, ...entry, env };
     } else delete hosts.lucy;
     if (!isDeepStrictEqual(expected, after.document.toJS())) throw invalid;
+
+    // Parsed values can hide numeric rounding and differences in block scalar chomping.
+    function checkSources(node, next) {
+      if (YAML.isMap(node)) {
+        const pairs = new Map(next.items.map((pair) => [pair.key.value, pair]));
+        for (const { key, value } of node.items) {
+          if ((!entry && value === server) || (node === env && drop.includes(key.value))) continue;
+          const pair = pairs.get(key.value);
+          checkSources(key, pair.key);
+          if ((node === server && ['command', 'args'].includes(key.value))
+              || (node === env && Object.hasOwn(entry.env, key.value))) continue;
+          checkSources(value, pair.value);
+        }
+      } else if (YAML.isSeq(node)) {
+        node.items.forEach((item, i) => checkSources(item, next.items[i]));
+      } else if (YAML.isScalar(node)) {
+        if ((typeof node.value === 'number' || typeof node.value === 'bigint') && node.source !== next.source) throw invalid;
+        if (node.srcToken?.type === 'block-scalar' || next?.srcToken?.type === 'block-scalar') {
+          if (text.slice(node.range[0], node.range[1]) !== output.slice(next.range[0], next.range[1])
+              || blanks(text, node.range[1]) !== blanks(output, next.range[1])) throw invalid;
+        }
+      }
+    }
+    checkSources(root, after.root);
   }
   return output;
 }
