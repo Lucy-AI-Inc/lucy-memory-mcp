@@ -74,9 +74,8 @@ export interface CanonicalProvenance {
   canonical_payload_hash: string | null;
   written_at: string;
 }
-export interface CanonicalRecallResult {
+export type CanonicalRecallResult = {
   record_id: string;
-  memory_id?: `mem_${string}`;
   key: string | null;
   kind: string;
   scope: MemoryScope;
@@ -85,10 +84,9 @@ export interface CanonicalRecallResult {
   persisted: true;
   /** Native approval state; controller_approved does not claim a human receipt. */
   approval_status: CanonicalApprovalStatus;
-  version: number | null;
   provenance: CanonicalProvenance;
   score?: number;
-}
+} & ({ version: number; memory_id?: `mem_${string}` } | { version: null; memory_id?: never });
 export interface CanonicalRecallResponse {
   schema_version: 'canonical-recall-1';
   request_id: `req_${string}`;

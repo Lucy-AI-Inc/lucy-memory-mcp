@@ -484,7 +484,7 @@ test('forget and revoke accept exactly one recall target in both MCP schema and 
       operation, key: 'rules.compute.max-local-resources', scope: USER, justification: 'User preference changed',
       idempotency_key: '55e44192-3bb3-44b9-a383-2a7788bf63ec',
     };
-    for (const target of [{ record_id }, { record_id: 'a'.repeat(256) }, { memory_id, source_ref: 'conversation:preference' }]) {
+    for (const target of [{ record_id }, { record_id: 'rec_\u{1F600}' }, { record_id: 'a'.repeat(256) }, { memory_id, source_ref: 'conversation:preference' }]) {
       const args = { ...base, ...target, idempotency_key: randomUUID() };
       assert.equal(validate(args), true);
       const result = await client.callTool({ name: 'memory_propose', arguments: args });
@@ -492,7 +492,7 @@ test('forget and revoke accept exactly one recall target in both MCP schema and 
       assert.deepEqual(calls.at(-1), args);
     }
     for (const invalid of [{}, { record_id, memory_id }, { record_id: '' }, { record_id: '   ' }, { record_id: 'rec 1' }, { memory_id: record_id },
-      { record_id: 'a'.repeat(257) }, { record_id: '\u{1F600}' }, { record_id: '\u{1F600}'.repeat(128) + 'a' },
+      { record_id: 'a'.repeat(257) },
       { record_id, justification: '   ' }, { memory_id, justification: '\u00a0' },
       { record_id, content: 'new' }, { memory_id, expected_version: 1 }, { memory_id, kind: 'rule' }]) {
       const args = { ...base, ...invalid };
@@ -501,7 +501,7 @@ test('forget and revoke accept exactly one recall target in both MCP schema and 
       assert.equal(errorPayload(result).code, 'validation_failure');
     }
   }
-  assert.equal(calls.length, 6);
+  assert.equal(calls.length, 8);
 });
 
 test('forget status accepts the next version, rejects mismatched targets and maps stale conflicts', async (t) => {

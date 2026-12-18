@@ -23,7 +23,7 @@
     "record_id": {
       "maxLength": 256,
       "minLength": 1,
-      "pattern": "^[^\\s\\u{10000}-\\u{10FFFF}]{1,256}$",
+      "pattern": "^\\S+$",
       "type": "string"
     },
     "scope": {

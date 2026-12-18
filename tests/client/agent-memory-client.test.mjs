@@ -93,7 +93,8 @@ test('canonical recall schema requires a nullable version and allows an optional
   assert.throws(() => api.validateCanonicalRecallResponse(body, withIdentity), MalformedResponseError);
   body.results[0].version = 3;
   assert.equal(api.validateCanonicalRecallResponse(body, withIdentity).results[0].memory_id, 'mem_123');
-  for (const input of [request, { ...request, include_identity: false }]) {
+  const inherited = Object.assign(Object.create({ include_identity: true }), request);
+  for (const input of [request, { ...request, include_identity: false }, inherited]) {
     assert.throws(() => api.validateCanonicalRecallResponse(body, input), MalformedResponseError);
   }
 });
@@ -114,16 +115,19 @@ test('canonical recall validates public identity and positive versions', async (
 
 test('forget and revoke require a valid record_id and non-blank justification', () => {
   const { key, scope, justification, idempotency_key } = create();
-  const limit = '\u754c'.repeat(256);
+  const limit = '\u{1F600}'.repeat(256);
   for (const operation of ['forget', 'revoke']) {
-    const request = { operation, key, scope, justification, idempotency_key };
-    assert.equal(api.validateProposalRequest({ ...request, record_id: limit }).record_id, limit);
-    assert.throws(() => api.validateProposalRequest({ ...request, record_id: limit, source_ref: '\u{1F600}'.repeat(128) + 'a' }), ValidationFailureError);
-    for (const record_id of ['', '   ', 'rec 1', `${limit}a`, '\u{1F600}']) {
+    const request = { operation, key, scope, justification, idempotency_key, record_id: 'rec_\u{1F600}' };
+    assert.equal(api.validateProposalRequest(request), request);
+    assert.equal(api.validateProposalRequest({ ...request, record_id: limit, source_ref: limit }).record_id, limit);
+    for (const source_ref of [undefined, `${limit}a`]) {
+      assert.throws(() => api.validateProposalRequest({ ...request, source_ref }), ValidationFailureError);
+    }
+    for (const record_id of ['', '   ', 'rec 1', `${limit}a`]) {
       assert.throws(() => api.validateProposalRequest({ ...request, record_id }), ValidationFailureError);
     }
     for (const justification of ['   ', '\u00a0']) {
-      assert.throws(() => api.validateProposalRequest({ ...request, record_id: limit, justification }), ValidationFailureError);
+      assert.throws(() => api.validateProposalRequest({ ...request, justification }), ValidationFailureError);
     }
   }
 });
@@ -157,7 +161,9 @@ test('v1 recall requires identity opt-in and binds memory_id to the receipt', ()
   body.results[0].receipt.memory_version = 3;
   body.results[0].memory_id = body.results[0].id;
   assert.equal(api.validateRecallResponse(body, withIdentity), body);
-  for (const input of [request, { ...request, include_identity: false }]) {
+  assert.throws(() => api.validateRecallResponse(body), MalformedResponseError);
+  const inherited = Object.assign(Object.create({ include_identity: true }), request);
+  for (const input of [request, { ...request, include_identity: false }, inherited]) {
     assert.throws(() => api.validateRecallResponse(body, input), MalformedResponseError);
   }
   body.results[0].memory_id = 'mem_other';

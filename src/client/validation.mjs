@@ -96,7 +96,7 @@ function commonProposal(request, keys) {
   if (request.operation === 'create' || request.operation === 'replace') bounded(request.content, 'content', { max: 2000, bytes: 8192 });
   bounded(request.justification, 'justification', { max: 500, bytes: 2048 });
   if (typeof request.idempotency_key !== 'string' || !IDEMPOTENCY.test(request.idempotency_key)) throw new ValidationFailureError('idempotency_key must be a UUID.');
-  if (request.source_ref !== undefined) bounded(request.source_ref, 'source_ref', { max: 256 });
+  if (Object.hasOwn(request, 'source_ref')) bounded(request.source_ref, 'source_ref', { max: 256 });
 }
 export function validateProposalRequest(request) {
   object(request, 'proposal request');
@@ -109,14 +109,12 @@ export function validateProposalRequest(request) {
   } else if (request.operation === 'forget' || request.operation === 'revoke') {
     commonProposal(request, new Set(['operation', 'record_id', 'memory_id', 'key', 'scope', 'justification', 'idempotency_key', 'source_ref']));
     if (!/\S/.test(request.justification)) throw new ValidationFailureError('justification must contain non-whitespace text.');
-    if (request.source_ref?.length > 256) throw new ValidationFailureError('source_ref must not exceed 256 UTF-16 code units.');
     if (Object.hasOwn(request, 'record_id') === Object.hasOwn(request, 'memory_id')) {
       throw new ValidationFailureError('Provide exactly one of record_id or memory_id.');
     }
     if (Object.hasOwn(request, 'record_id')) {
-      if (typeof request.record_id !== 'string' || !/^[^\s\u{10000}-\u{10FFFF}]{1,256}$/u.test(request.record_id)) {
-        throw new ValidationFailureError('record_id must contain 1 to 256 non-whitespace BMP characters.');
-      }
+      bounded(request.record_id, 'record_id', { max: 256 });
+      if (!/^\S+$/.test(request.record_id)) throw new ValidationFailureError('record_id must not contain whitespace.');
     } else if (typeof request.memory_id !== 'string' || !MEMORY.test(request.memory_id)) throw new ValidationFailureError('memory_id must be valid.');
   } else throw new ValidationFailureError('operation must be create, replace, forget or revoke.');
   return request;
@@ -164,13 +162,14 @@ export function toProposalStatusRequestDto(request) {
 }
 export function validateRecallResults(results, request) {
   if (results.length > (request.limit ?? 3)) throw new MalformedResponseError('Recall response exceeds the requested limit.');
+  const includeIdentity = Object.hasOwn(request, 'include_identity') && request.include_identity === true;
   for (const result of results) {
     if (request.include_scores === true) {
       if (!Object.hasOwn(result, 'score') || !Number.isFinite(result.score) || result.score < 0) throw new MalformedResponseError('Recall result requires a finite non-negative score.');
     } else if ('score' in result) {
       throw new MalformedResponseError('Recall result includes an unrequested score.');
     }
-    if (request.include_identity !== true && 'memory_id' in result) {
+    if (!includeIdentity && 'memory_id' in result) {
       throw new MalformedResponseError('Recall result includes an unrequested memory_id.');
     }
   }
@@ -180,6 +179,7 @@ export function validateRecallResponse(value, request) {
   if (request && !matchesScope(value.scope, request.scope)) throw new MalformedResponseError('Recall response scope does not match the request.');
   if (request) validateRecallResults(value.results, request);
   for (const memory of value.results) {
+    if (!request && 'memory_id' in memory) throw new MalformedResponseError('Recall result includes an unrequested memory_id.');
     const receipt = memory.receipt;
     if (!matchesScope(value.scope, memory.scope) || memory.id !== receipt.memory_id || memory.version !== receipt.memory_version
       || (memory.memory_id !== undefined && memory.memory_id !== memory.id)
