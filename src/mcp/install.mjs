@@ -100,7 +100,7 @@ export async function runInstaller([action, ...args], {
       const entry = install && { command: process.execPath, args: [fileURLToPath(new URL('./bin.mjs', import.meta.url))], env };
       const stat = lstatSync(path, { throwIfNoEntry: false });
       if (stat && !stat.isFile()) throw new Error(failure);
-      if (stat && platform !== 'win32' && !(stat.mode & 0o222)) {
+      if (stat && !(stat.mode & 0o222)) {
         failure = 'Client config is read-only.';
         throw new Error(failure);
       }

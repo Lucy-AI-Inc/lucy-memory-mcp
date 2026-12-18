@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import childProcess from 'node:child_process';
 import { EventEmitter } from 'node:events';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough, Readable } from 'node:stream';
@@ -460,46 +460,86 @@ const hermes = ['install', '--client', 'hermes'], removeHermes = ['uninstall', '
 test('Hermes edits only managed YAML fields, preserving comments, BOM, CRLF and mode', async (t) => {
   const { home, options, cli } = fixture(t), path = join(home, 'config.yaml');
   options.environment.HERMES_HOME = home;
-  const before = '\uFEFF# profile\r\ntheme: dark # local\r\nmcp_servers:\r\n  other: { command: keep } # server\r\n';
-  writeFileSync(path, before, { mode: 0o640 });
+  const before = "\uFEFF# profile\r\nprofile_id: '0001234567890123456789'\r\nmode: 0755\r\namount: 9007199254740993.00\r\n"
+    + 'count: 900719925474099312345\r\nescaped: "\\u0001"\r\nmcp_servers:\r\n  other: # server\r\n'
+    + "    command: keep\r\n    env: { REGION_CODE: '08' }\r\n";
+  const after = '\r\n# local\r\ntheme:  dark\r\n\r\n';
+  writeFileSync(path, before + after, { mode: 0o640 });
   const mode = statSync(path).mode;
   await cli(hermes);
   const installed = read(path), entry = YAML.parse(installed).mcp_servers.lucy;
-  assert.ok(installed.startsWith(before));
+  assert.ok(installed.startsWith(before) && installed.endsWith(after));
   assert.equal(entry.command, process.execPath);
   assert.match(entry.args[0], /[/\\]mcp[/\\]bin\.mjs$/);
-  const modified = installed.replace(/    command: .*?\r\n/, '    command: old # command\r\n    enabled: false\r\n    timeout: 42\r\n')
+  const extra = "      REGION_CODE: '08' # env\r\n";
+  const modified = before + installed.slice(before.length, -after.length)
+    .replace(/    command: .*?\r\n/, '    command: old # command\r\n    enabled: false\r\n    timeout: 42\r\n')
     .replace(/      - .*?\r\n/, '      - old # executable\r\n      - extra\r\n').replace(',memory:propose', '')
-    + '      EXTRA: keep # env\r\n      LUCY_MEMORY_TOKEN: old\r\n      LUCY_MEMORY_TRANSPORT_MODULE: old\r\n'
-    + '      LUCY_MEMORY_ALLOW_INSECURE_LOOPBACK: "true"\r\n';
+    + extra + '      LUCY_MEMORY_TOKEN: old # note\r\n      LUCY_MEMORY_TRANSPORT_MODULE: old\r\n'
+    + '      LUCY_MEMORY_ALLOW_INSECURE_LOOPBACK: "true"\r\n' + after;
   writeFileSync(path, modified);
   await cli(hermes);
   const updated = read(path);
   assert.deepEqual(YAML.parse(updated).mcp_servers.lucy, { ...entry, enabled: false, timeout: 42,
-    env: { ...entry.env, EXTRA: 'keep', LUCY_MEMORY_PERMISSIONS: 'memory:read', LUCY_MEMORY_ALLOW_INSECURE_LOOPBACK: 'false' } });
-  assert.ok(updated.startsWith(before) && updated.includes('# command') && updated.includes('# executable') && updated.includes('# env'));
+    env: { ...entry.env, REGION_CODE: '08', LUCY_MEMORY_PERMISSIONS: 'memory:read', LUCY_MEMORY_ALLOW_INSECURE_LOOPBACK: 'false' } });
+  assert.ok(updated.startsWith(before) && updated.endsWith(after) && updated.includes(extra));
+  assert.ok(updated.includes('# command') && updated.includes('# executable') && updated.includes('# note'));
   assert.doesNotMatch(updated, /(?<!\r)\n/);
   assert.equal(statSync(path).mode, mode);
   await cli(removeHermes);
-  assert.deepEqual([read(path), statSync(path).mode], [before, mode]);
+  assert.deepEqual([read(path), statSync(path).mode], [before + after, mode]);
   options.writeConfig = () => { throw new Error('Unexpected write'); };
-  for (const text of ['', '# only a comment', 'null', 'theme:  dark', 'mcp_servers: { other: {} }']) {
+  for (const text of ['', '# only a comment', 'theme:  dark', 'mcp_servers: { other: {} }']) {
     writeFileSync(path, text);
     await cli(removeHermes);
     assert.equal(read(path), text);
   }
 });
+test('Hermes preserves YAML 1.1, document markers and block or flow siblings through reinstall and removal', async (t) => {
+  const { home, cli } = fixture(t), path = join(home, configs.hermes);
+  mkdirSync(join(home, '.hermes'));
+  const header = '%YAML 1.1\n---\nmode: 0755 # local\n', end = '...\n\n';
+  for (const [before, after = before] of [
+    [header + end, header + 'mcp_servers: {}\n' + end],
+    [header + 'mcp_servers:\n    other: { command: keep }\n\n' + end],
+    ['{ theme: dark, mcp_servers: { other: {}, } } # keep\n\n'],
+    ['mcp_servers: {} # keep\n\n'],
+    ['mcp_servers:\n  other: {}'],
+  ]) {
+    writeFileSync(path, before);
+    await cli(hermes);
+    const installed = read(path);
+    assert.doesNotMatch(installed, /!/);
+    assert.equal(YAML.parse(installed).mcp_servers.lucy.command, process.execPath);
+    await cli(hermes);
+    assert.equal(read(path), installed);
+    await cli(removeHermes);
+    assert.equal(read(path), after);
+  }
+});
 test('Hermes handles empty profiles and quotes arbitrary paths and values without adding YAML keys', () => {
-  const value = `C:\\a b\\'quoted' "file": # comment\ninjected: true`;
+  const value = `C:\\a b\\'quoted' "file": # comment\ninjected: true\x7f`;
   const entry = { command: value, args: [value], env: { ...markers, EXTRA: value,
     LUCY_MEMORY_BASE_URL: 'https://example.org', LUCY_MEMORY_PERMISSIONS: 'memory:read' } };
-  for (const text of ['', '# profile\r\n', 'null # profile', '{ mcp_servers: {} } # profile']) {
+  for (const text of ['', '# profile\r\n\r\n', '# profile', '{} # profile', '{ mcp_servers: {} } # profile']) {
     const first = editYaml(text, entry, account, 'linux');
     if (text) assert.match(first, /# profile/);
+    assert.match(first, /\\u007F/);
     assert.deepEqual(YAML.parse(first), { mcp_servers: { lucy: entry } });
     const next = { ...entry, command: `new ${value}`, args: ['# comment', value] };
     assert.deepEqual(YAML.parse(editYaml(first, next, account, 'linux')), { mcp_servers: { lucy: next } });
   }
+});
+test('Hermes updates flow values without reformatting other fields or adjacent servers', () => {
+  const env = { ...markers, LUCY_MEMORY_BASE_URL: 'https://example.org', LUCY_MEMORY_PERMISSIONS: 'memory:read' };
+  const entry = { command: 'new', args: ['bin'], env };
+  const extra = "REGION_CODE: '08' # keep\n  ", prefix = 'mcp_servers: {other: {}, ', suffix = ', last: {}}\n\n';
+  const text = prefix + 'lucy: {timeout: 030, args: [old, extra], env: {LUCY_MEMORY_TOKEN: old, '
+    + JSON.stringify(env).slice(1, -1) + ', ' + extra + '}}' + suffix;
+  const updated = editYaml(text, entry, account, 'linux');
+  assert.ok(updated.startsWith(prefix) && updated.endsWith(suffix) && updated.includes(extra) && updated.includes('timeout: 030'));
+  assert.deepEqual(YAML.parse(updated).mcp_servers.lucy, { ...entry, timeout: 30, env: { ...env, REGION_CODE: '08' } });
+  assert.equal(editYaml(updated, false, account, 'linux'), 'mcp_servers: {other: {}, last: {}}\n\n');
 });
 test('Hermes refuses invalid or unmanaged YAML before reading a key or accessing credentials', async (t) => {
   const { home, cli, calls, requests } = fixture(t), path = join(home, configs.hermes);
@@ -517,6 +557,10 @@ test('Hermes refuses invalid or unmanaged YAML before reading a key or accessing
   for (const text of [
     `broken: [${key}`, 'a: 1\na: 2', '---\na: b\n---\n', 'other: { nested: &x value }', 'other: [*x]',
     'other: !!str text', 'other: !unknown text', '%YAML 1.3\n---\na: b', '[]', 'false', 'scalar', '1: text',
+    'null', '~', 'Null', 'NULL # profile', 'other: "raw\x00"', 'other: raw\x01',
+    '<<: {mcp_servers: {lucy: {}}}', 'defaults: &d {a: b}\nother: {<<: *d}', 'other: [{<<: {a: b}}]',
+    '%YAML 1.1\n---\n<<: {}', `${valid}      <<: {EXTRA: text}`,
+    ...['1', 'false', 'null', '[a]', '{a: b}'].flatMap((k) => [`other: {nested: {${k}: value}}`, `other: [{${k}: value}]`]),
     '? [a, b]\n: value', 'mcp_servers: null', 'mcp_servers: []', 'mcp_servers: { false: {} }',
     `${valid}      "LUCY_MEMORY_TOKEN_SOURCE": keychain`, `${valid}  lucy: {}`, `${valid}      [a]: foo`,
   ]) await refuse(text, /^Invalid or unsupported YAML\. Check the client config and use mcp_servers\.lucy for Lucy\.\n$/);
@@ -541,18 +585,23 @@ test('Hermes refuses non-regular, symlinked and read-only configs before credent
   }
   mkdirSync(path);
   await refuse(/Cannot read/);
+  rmSync(path, { recursive: true });
   if (process.platform !== 'win32') {
-    rmSync(path, { recursive: true });
     const target = join(home, 'other.yaml');
     writeFileSync(target, 'theme: dark');
     symlinkSync(target, path);
     await refuse(/Cannot read/);
     assert.equal(read(target), 'theme: dark');
     rmSync(path);
-    writeFileSync(path, 'theme: dark', { mode: 0o444 });
+  }
+  writeFileSync(path, 'theme: dark');
+  chmodSync(path, 0o444);
+  for (const platform of ['linux', 'win32']) {
+    options.platform = platform;
     await refuse(/read-only/);
     assert.equal(read(path), 'theme: dark');
   }
+  chmodSync(path, 0o600);
 });
 test('Hermes on Windows refuses conflicting aliases and normalizes managed env keys', async (t) => {
   const { home, options, cli, calls } = fixture(t, 'win32'), path = join(home, configs.hermes);

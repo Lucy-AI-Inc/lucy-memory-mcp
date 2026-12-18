@@ -113,29 +113,106 @@ export function editJson(text, entry, account, platform) {
   return text.slice(0, at) + add + comma + text.slice(at);
 }
 
-export function editYaml(text, entry, account, platform) {
+const encode = (value) => JSON.stringify(value).replaceAll('\x7f', '\\u007F');
+
+function applyEdits(text, edits) {
+  for (const [start, end, raw] of edits.sort((a, b) => b[0] - a[0] || b[1] - a[1])) {
+    text = text.slice(0, start) + raw + text.slice(end);
+  }
+  return text;
+}
+
+function parseYaml(text) {
   const invalid = new Error('Invalid or unsupported YAML');
-  // parseDocument retains comment-only input and reports multiple documents as an error.
-  const document = YAML.parseDocument(text, { uniqueKeys: true, strict: true, maxAliasCount: 0, intAsBigInt: true });
+  if (/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F\u0080-\u0084\u0086-\u009F\uFFFE\uFFFF]/.test(text)) throw invalid;
+  const document = YAML.parseDocument(text, { uniqueKeys: true, strict: true, maxAliasCount: 0, keepSourceTokens: true });
   if (document.errors.length || document.warnings.length) throw invalid;
-  YAML.visit(document, { Node(_, node) {
-    if (node.anchor || YAML.isAlias(node) || node.tag) throw invalid;
-  } });
-  function mapping(node, error = invalid) {
-    if (!YAML.isMap(node) || node.items.some(({ key }) => !YAML.isScalar(key) || typeof key.value !== 'string')) throw error;
-    return node;
+  const root = document.contents, server = document.getIn(['mcp_servers', 'lucy'], true);
+  YAML.visit(document, {
+    Node(_, node) {
+      if (node.anchor || YAML.isAlias(node) || node.tag) throw invalid;
+    },
+    Pair(_, { key }, path) {
+      if (key?.type === 'PLAIN' && key.source === '<<') throw invalid;
+      if (!YAML.isScalar(key) || typeof key.value !== 'string') throw path.includes(server) ? unmanaged : invalid;
+    },
+  });
+  if (root !== null && !YAML.isMap(root)) throw invalid;
+  const servers = root?.get('mcp_servers');
+  if (root?.has('mcp_servers') && !YAML.isMap(servers)) throw invalid;
+  if (servers?.has('lucy') && (!YAML.isMap(server) || !YAML.isMap(server.get('env')))) throw unmanaged;
+  return { root, servers, server };
+}
+
+export function editYaml(text, entry, account, platform) {
+  const { root, servers, server } = parseYaml(text), edits = [], nl = text.includes('\r\n') ? '\r\n' : '\n';
+
+  // Collection ranges can include comments and indentation belonging to the next sibling.
+  function blockEnd(node) {
+    while (YAML.isCollection(node) && !node.flow) {
+      const last = node.items.at(-1);
+      node = YAML.isPair(last) ? last.value ?? last.key : last;
+    }
+    const at = node.range[1];
+    if (text[at - 1] === '\n') return at;
+    const end = text.indexOf('\n', at);
+    return end < 0 ? text.length : end + 1;
   }
-  const contents = document.contents;
-  if (contents === null || (YAML.isScalar(contents) && contents.value === null)) {
-    if (!entry) return text;
-    document.contents = document.createNode({});
-    document.contents.commentBefore = contents?.commentBefore;
-    document.contents.comment = contents?.comment;
+
+  function block(fields, indent) {
+    return Object.entries(fields).map(([key, value]) => {
+      const label = Array.isArray(fields) ? '-' : `${key}:`;
+      const nested = typeof value === 'object' && Object.keys(value).length;
+      return indent + label + (nested ? nl + block(value, indent + '  ') : ' ' + encode(value));
+    }).join(nl);
   }
-  const root = mapping(document.contents);
-  const servers = root.has('mcp_servers') ? mapping(root.get('mcp_servers')) : undefined;
-  if (servers?.has('lucy')) {
-    const server = mapping(servers.get('lucy'), unmanaged), env = mapping(server.get('env'), unmanaged);
+
+  function add(node, fields, prepend = false) {
+    if (!Object.keys(fields).length) return;
+    if (node?.flow) {
+      const append = Array.isArray(fields) && node.items.length;
+      const at = append ? node.items.at(-1).range[1] : node.range[0] + 1;
+      const raw = encode(fields).slice(1, -1), comma = node.items.length ? ',' : '';
+      edits.push([at, at, append ? comma + raw : raw + comma]);
+    } else {
+      const indent = ' '.repeat(node?.srcToken.indent ?? 0);
+      const at = prepend ? node.range[0] - indent.length : node ? blockEnd(node) : text.length;
+      const prefix = at && text[at - 1] !== '\n' ? nl : '';
+      edits.push([at, at, prefix + block(fields, indent) + nl]);
+    }
+  }
+
+  function remove(node, i, kept) {
+    const item = node.items[i], value = YAML.isPair(item) ? item.value : item;
+    const tokens = node.srcToken.items, marker = tokens[i].start.find((t) => t.type === 'explicit-key-ind' || t.type === 'seq-item-ind');
+    const start = marker?.offset ?? (item.key ?? item).range[0];
+    if (node.flow) {
+      // Until the first retained item, consume the following comma rather than the preceding one.
+      const comma = tokens[kept ? i : i + 1]?.start.find((t) => t.type === 'comma');
+      if (comma) {
+        const after = comma.offset + 1;
+        edits.push([comma.offset, kept && /^[ \t]*$/.test(text.slice(after, start)) ? start : after, '']);
+      }
+      edits.push([start, value.range[1], '']);
+    } else {
+      const end = blockEnd(value);
+      const comments = [...(tokens[i].sep ?? []), ...(value.srcToken.props ?? value.srcToken.end ?? [])]
+        .filter((t) => t.type === 'comment' && t.offset < end);
+      const keep = comments.map((t) => ' '.repeat(t.indent) + t.source + nl).join('');
+      edits.push([text.lastIndexOf('\n', start - 1) + 1, end, keep]);
+    }
+  }
+
+  function replace(node, value) {
+    if (node.value === value) return;
+    const [start, end] = node.range;
+    // A block scalar owns its header comment and final line break.
+    const suffix = node.srcToken.props?.slice(1).map((t) => t.source).join('') ?? '';
+    edits.push([start, end, encode(value) + suffix]);
+  }
+
+  if (server) {
+    const env = server.get('env');
     const string = (node) => YAML.isScalar(node) && typeof node.value === 'string' && !node.value.includes('\0');
     const args = server.get('args');
     if (['x_lucy_memory_artifact', 'url', 'headers', 'http_headers', 'bearer_token_env_var'].some((key) => server.has(key))
@@ -147,21 +224,44 @@ export function editYaml(text, entry, account, platform) {
       values[key.value] = value.value;
     }
     const drop = checkEnv(values, entry, account, platform);
-    if (!entry) servers.delete('lucy');
-    else {
-      for (const key of drop) env.delete(key);
-      server.set('command', entry.command);
-      if (args) {
-        args.items.splice(entry.args.length);
-        entry.args.forEach((value, i) => args.set(i, value));
-      } else server.set('args', document.createNode(entry.args));
-      for (const [key, value] of Object.entries(entry.env)) env.set(key, value);
+    if (!entry) {
+      const index = servers.items.findIndex(({ key }) => key.value === 'lucy');
+      remove(servers, index, index > 0);
+      if (!servers.flow && servers.items.length === 1) {
+        const pair = root.items.find(({ key }) => key.value === 'mcp_servers');
+        const at = pair.srcToken.sep.find((t) => t.type === 'map-value-ind').offset + 1;
+        edits.push([at, at, ' {}']);
+      }
+    } else {
+      let kept = false;
+      for (const [i, { key }] of env.items.entries()) {
+        if (drop.includes(key.value)) remove(env, i, kept);
+        else kept = true;
+      }
+      const fields = { command: entry.command };
+      if (!args) fields.args = entry.args;
+      else {
+        for (const [i, arg] of args.items.entries()) {
+          if (i < entry.args.length) replace(arg, entry.args[i]);
+          else remove(args, i, entry.args.length > 0);
+        }
+        add(args, entry.args.slice(args.items.length));
+      }
+      for (const [node, vars] of [[server, fields], [env, entry.env]]) {
+        const missing = {};
+        for (const [key, value] of Object.entries(vars)) {
+          if (node.has(key)) replace(node.get(key, true), value);
+          else missing[key] = value;
+        }
+        add(node, missing, true);
+      }
     }
   } else if (!entry) return text;
-  else document.setIn(['mcp_servers', 'lucy'], document.createNode(entry));
-  let output = document.toString({ lineWidth: 0 });
-  if (text && !text.endsWith('\n')) output = output.replace(/\n$/, '');
-  return text.includes('\r\n') ? output.replaceAll('\n', '\r\n') : output;
+  else add(servers ?? root, servers ? { lucy: entry } : { mcp_servers: { lucy: entry } });
+  let output = applyEdits(text, edits);
+  if (text && !text.endsWith('\n')) output = output.replace(/\r?\n$/, '');
+  if (output !== text) parseYaml(output);
+  return output;
 }
 
 export function editToml(text, entry, account, platform) {
@@ -340,7 +440,6 @@ export function editToml(text, entry, account, platform) {
     const missing = session.filter((name) => !seen.has(name)), at = forwarded.start + 1;
     if (missing.length) edits.push([at, at, JSON.stringify(missing).slice(1, -1) + (seen.size ? ',' : '')]);
   } else if (session.length) fields.env_vars = session;
-  const encode = (value) => JSON.stringify(value).replaceAll('\x7f', '\\u007F');
   for (const [node, suffix, values] of [[server, '', fields], [env, '.env', vars]]) {
     const inline = node?.value instanceof Map;
     let missing = '';
@@ -368,8 +467,6 @@ export function editToml(text, entry, account, platform) {
     else if (node?.to === undefined) text += (text && !text.endsWith('\n') ? nl : '') + `[mcp_servers.lucy${suffix}]${nl}` + missing;
     else edits.push([node.to, node.to, (node.to === text.length && !text.endsWith('\n') ? nl : '') + missing]);
   }
-  for (const [start, end, raw] of edits.sort((a, b) => b[0] - a[0] || b[1] - a[1])) {
-    text = text.slice(0, start) + raw + text.slice(end);
-  }
+  text = applyEdits(text, edits);
   return finalNewline ? text : text.replace(/\r?\n$/, '');
 }
