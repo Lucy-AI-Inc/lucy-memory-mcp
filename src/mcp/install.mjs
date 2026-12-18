@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { accessSync, closeSync, constants, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, unlinkSync } from 'node:fs';
+import { closeSync, constants, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, unlinkSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -102,7 +102,8 @@ export async function runInstaller([action, ...args], {
       if (stat && !stat.isFile()) throw new Error(failure);
       if (stat) {
         let readOnly = !(stat.mode & 0o222);
-        try { accessSync(path, constants.W_OK); } catch { readOnly = true; }
+        try { closeSync(openSync(path, constants.O_WRONLY | (constants.O_NOFOLLOW ?? 0))); }
+        catch { readOnly = true; }
         if (readOnly) {
           failure = 'Client config is read-only.';
           throw new Error(failure);

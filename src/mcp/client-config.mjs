@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { chmodSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import formats from 'ajv-formats';
 import YAML from 'yaml';
 import { normalizeBaseUrl } from '../client/http-transport.mjs';
@@ -123,10 +124,10 @@ function applyEdits(text, edits) {
   return text;
 }
 
+const invalid = new Error('Invalid or unsupported YAML');
 function parseYaml(text) {
-  const invalid = new Error('Invalid or unsupported YAML');
   if (/\r(?!\n)|[\x00-\x08\x0B\x0C\x0E-\x1F\x7F-\x9F\u2028\u2029\uFFFE\uFFFF]/.test(text)) throw invalid;
-  const document = YAML.parseDocument(text, { uniqueKeys: true, strict: true, maxAliasCount: 0, keepSourceTokens: true });
+  const document = YAML.parseDocument(text, { uniqueKeys: true, strict: true, maxAliasCount: 0, keepSourceTokens: true, intAsBigInt: true });
   if (document.errors.length || document.warnings.length) throw invalid;
   const root = document.contents, server = document.getIn(['mcp_servers', 'lucy'], true);
   YAML.visit(document, {
@@ -142,20 +143,31 @@ function parseYaml(text) {
   const servers = root?.get('mcp_servers');
   if (root?.has('mcp_servers') && !YAML.isMap(servers)) throw invalid;
   if (servers?.has('lucy') && (!YAML.isMap(server) || !YAML.isMap(server.get('env')))) throw unmanaged;
-  return { root, servers, server };
+  return { document, root, servers, server };
 }
 
 export function editYaml(text, entry, account, platform) {
-  const { root, servers, server } = parseYaml(text), edits = [], nl = text.includes('\r\n') ? '\r\n' : '\n';
+  const { document, root, servers, server } = parseYaml(text), edits = [], nl = text.includes('\r\n') ? '\r\n' : '\n';
   const finalNewline = !text || text.endsWith('\n');
+  let drop = [];
+
+  // A compact mapping can start on the same line as its parent's ':'.
+  function blockStart(offset) {
+    const line = text.lastIndexOf('\n', offset - 1) + 1;
+    return text.slice(line, offset).trim() ? offset : line;
+  }
 
   // Collection ranges can include comments and indentation belonging to the next sibling.
-  function blockEnd(node) {
+  function blockTail(node) {
     while (YAML.isCollection(node) && !node.flow) {
       const last = node.items.at(-1);
       node = YAML.isPair(last) ? last.value ?? last.key : last;
     }
-    const at = node.range[1];
+    return node;
+  }
+
+  function blockEnd(node) {
+    const at = blockTail(node).range[1];
     if (text[at - 1] === '\n') return at;
     const end = text.indexOf('\n', at);
     return end < 0 ? text.length : end + 1;
@@ -179,8 +191,12 @@ export function editYaml(text, entry, account, platform) {
     } else {
       const indent = ' '.repeat(node?.srcToken.indent ?? 0);
       // Appending a line break can change the value of an unterminated block scalar.
-      if (!finalNewline && YAML.isMap(node)) prepend = true;
-      const at = prepend ? node.range[0] - indent.length : node ? blockEnd(node) : text.length;
+      if (prepend || (!finalNewline && YAML.isMap(node))) {
+        const at = blockStart(node.srcToken.offset), inline = at === node.srcToken.offset ? indent : '';
+        edits.push([at, at, block(fields, indent).slice(inline.length) + nl + inline]);
+        return;
+      }
+      const at = node ? blockEnd(node) : text.length;
       const prefix = at && text[at - 1] !== '\n' ? nl : '';
       const suffix = at === text.length && !finalNewline ? '' : nl;
       edits.push([at, at, prefix + block(fields, indent) + suffix]);
@@ -191,6 +207,10 @@ export function editYaml(text, entry, account, platform) {
     const item = node.items[i], value = YAML.isPair(item) ? item.value : item;
     const tokens = node.srcToken.items, marker = tokens[i].start.find((t) => t.type === 'explicit-key-ind' || t.type === 'seq-item-ind');
     const start = marker?.offset ?? (item.key ?? item).range[0];
+    let end = node.flow ? value.range[1] : blockEnd(value);
+    const comments = [...tokens[i].start, ...(tokens[i].sep ?? []), ...(value.srcToken.props ?? value.srcToken.end ?? [])]
+      .filter((t) => t.type === 'comment' && t.offset >= start && t.offset < end);
+    const indent = ' '.repeat(node.srcToken.indent);
     if (node.flow) {
       // Until the first retained item, consume the following comma rather than the preceding one.
       const comma = tokens[kept ? i : i + 1]?.start.find((t) => t.type === 'comma');
@@ -198,13 +218,28 @@ export function editYaml(text, entry, account, platform) {
         const after = comma.offset + 1;
         edits.push([comma.offset, kept && /^[ \t]*$/.test(text.slice(after, start)) ? start : after, '']);
       }
-      edits.push([start, value.range[1], '']);
+      edits.push([start, end, comments.map((t) => ` ${t.source}${nl}${indent}  `).join('')]);
     } else {
-      const end = blockEnd(value);
-      const comments = [...tokens[i].start, ...(tokens[i].sep ?? []), ...(value.srcToken.props ?? value.srcToken.end ?? [])]
-        .filter((t) => t.type === 'comment' && t.offset >= start && t.offset < end);
-      const keep = comments.map((t) => ' '.repeat(t.indent) + t.source + nl).join('');
-      edits.push([text.lastIndexOf('\n', start - 1) + 1, end, keep]);
+      const from = blockStart(start), inline = from === start;
+      let keep = comments.map((t) => indent + t.source + nl).join('');
+      if (node === servers && node.items.length === 1) {
+        if (inline) keep = '{}' + keep;
+        else {
+          const pair = root.items.find(({ key }) => key.value === 'mcp_servers');
+          const at = pair.srcToken.sep.find((t) => t.type === 'map-value-ind').offset + 1;
+          edits.push([at, at, ' {}']);
+        }
+      }
+      if (inline && !keep && node === servers && text.startsWith(indent, end)) end += indent.length;
+      else if (inline && text[end - 1] === '\n' && !keep.endsWith('\n')) keep += nl;
+      // Do not expose blank lines or an indented comment to a preceding block scalar.
+      const previous = YAML.isPair(kept) && blockTail(kept.value)?.srcToken;
+      if (!keep && previous?.type === 'block-scalar') {
+        const [gap, space] = /^(?:[ \t]*\r?\n)*([ \t]+(?=#))?/.exec(text.slice(end));
+        if (space || previous.props[0].source.includes('+')) end += gap.length;
+        if (space) keep = indent.slice(0, space.length);
+      }
+      edits.push([from, end, keep]);
     }
   }
 
@@ -228,20 +263,15 @@ export function editYaml(text, entry, account, platform) {
       if (!validEnvName.test(key.value) || !string(value)) throw unmanaged;
       values[key.value] = value.value;
     }
-    const drop = checkEnv(values, entry, account, platform);
+    drop = checkEnv(values, entry, account, platform);
     if (!entry) {
       const index = servers.items.findIndex(({ key }) => key.value === 'lucy');
-      remove(servers, index, index > 0);
-      if (!servers.flow && servers.items.length === 1) {
-        const pair = root.items.find(({ key }) => key.value === 'mcp_servers');
-        const at = pair.srcToken.sep.find((t) => t.type === 'map-value-ind').offset + 1;
-        edits.push([at, at, ' {}']);
-      }
+      remove(servers, index, servers.items[index - 1]);
     } else {
-      let kept = false;
+      let kept;
       for (const [i, { key }] of env.items.entries()) {
         if (drop.includes(key.value)) remove(env, i, kept);
-        else kept = true;
+        else kept = env.items[i];
       }
       const fields = { command: entry.command };
       if (!args) fields.args = entry.args;
@@ -264,7 +294,16 @@ export function editYaml(text, entry, account, platform) {
   } else if (!entry) return text;
   else add(servers ?? root, servers ? { lucy: entry } : { mcp_servers: { lucy: entry } });
   const output = applyEdits(text, edits);
-  if (output !== text) parseYaml(output);
+  if (output !== text) {
+    const after = parseYaml(output), expected = document.toJS() ?? {};
+    const hosts = expected.mcp_servers ??= {};
+    if (entry) {
+      const env = { ...hosts.lucy?.env, ...entry.env };
+      for (const key of drop) delete env[key];
+      hosts.lucy = { ...hosts.lucy, ...entry, env };
+    } else delete hosts.lucy;
+    if (!isDeepStrictEqual(expected, after.document.toJS())) throw invalid;
+  }
   return output;
 }
 

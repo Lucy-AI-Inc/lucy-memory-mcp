@@ -457,6 +457,8 @@ test('Codex on Windows refuses incompatible fields and conflicting aliases befor
   assert.deepEqual([await cli(removeCodex), read(path)], ['', '']);
 });
 const hermes = ['install', '--client', 'hermes'], removeHermes = ['uninstall', '--client', 'hermes'];
+const hermesEntry = { command: 'new', args: ['bin'], env: { ...markers,
+  LUCY_MEMORY_BASE_URL: 'https://example.org', LUCY_MEMORY_PERMISSIONS: 'memory:read' } };
 test('Hermes edits only managed YAML fields, preserving comments, BOM, CRLF and mode', async (t) => {
   const { home, options, cli } = fixture(t), path = join(home, 'config.yaml');
   options.environment.HERMES_HOME = home;
@@ -527,6 +529,45 @@ test('Hermes uninstall preserves all line breaks in a preceding keep-chomp scala
     const updated = editYaml(before + `  lucy: ${managed}`, false, account, 'linux');
     assert.equal(updated, before);
     assert.equal(YAML.parse(updated).mcp_servers.other.note, 'hello\n\n');
+    const single = before.slice(0, -nl.length);
+    assert.equal(editYaml(single + `  lucy: ${managed}` + nl + nl, false, account, 'linux'), single);
+  }
+});
+test('Hermes keeps blank lines and comments out of preceding block scalars on uninstall and reinstall', () => {
+  for (const nl of ['\n', '\r\n']) {
+    const before = ['mcp_servers:', '  other: |+', '    hello', ''].join(nl);
+    for (const server of [`  lucy: ${managed}`, `  lucy:${nl}    # keep${nl}    env: ${JSON.stringify(markers)}`,
+      `  lucy: ${managed}${nl}    # keep`]) {
+      const updated = editYaml(before + server + nl + nl + nl + '  last: {}', false, account, 'linux');
+      assert.deepEqual(YAML.parse(updated).mcp_servers, { other: 'hello\n', last: {} });
+      if (server.includes('# keep')) assert.ok(updated.includes(`${nl}  # keep${nl}`));
+    }
+    const env = Object.entries(hermesEntry.env).map(([key, value]) => `      ${key}: "${value}"`);
+    for (const token of [' old', `${nl}        # keep${nl}        old`]) {
+      const text = ['mcp_servers:', '  lucy:', '    env:', '      EXTRA: |+', '        hello',
+        `      LUCY_MEMORY_TOKEN:${token}`, '', ...env].join(nl);
+      const updated = editYaml(text, hermesEntry, account, 'linux');
+      assert.deepEqual(YAML.parse(updated).mcp_servers.lucy.env, { ...hermesEntry.env, EXTRA: 'hello\n' });
+      if (token.includes('# keep')) assert.ok(updated.includes(`${nl}      # keep${nl}`));
+    }
+  }
+});
+test('Hermes rejects a valid YAML edit that changes an unrelated large integer', (t) => {
+  const { parseDocument } = YAML;
+  t.mock.method(YAML, 'parseDocument', (text, options) => parseDocument(
+    text.includes('lucy:') ? text : text.replace('9007199254740992', '9007199254740993'), options));
+  const before = `count: 9007199254740992\nmcp_servers:\n  lucy: ${managed}\n`;
+  assert.throws(() => editYaml(before, false, account, 'linux'), /Invalid or unsupported YAML/);
+});
+test('Hermes preserves the explicit parent indicator when editing compact server mappings', () => {
+  const prefix = '? mcp_servers\n: ';
+  const installed = editYaml(prefix + 'other: {}', hermesEntry, account, 'linux');
+  assert.ok(installed.endsWith('other: {}'));
+  assert.deepEqual(YAML.parse(installed).mcp_servers, { lucy: hermesEntry, other: {} });
+  for (const suffix of ['', '\n  other: {}']) {
+    const updated = editYaml(prefix + `lucy: ${managed}` + suffix, false, account, 'linux');
+    assert.equal(updated, prefix + (suffix ? 'other: {}' : '{}'));
+    assert.deepEqual(YAML.parse(updated), { mcp_servers: suffix ? { other: {} } : {} });
   }
 });
 test('Hermes escapes control characters in base URLs in block and flow mappings', async (t) => {
@@ -552,14 +593,14 @@ test('Hermes handles empty profiles and quotes arbitrary paths and values withou
   }
 });
 test('Hermes updates flow values without reformatting other fields or adjacent servers', () => {
-  const env = { ...markers, LUCY_MEMORY_BASE_URL: 'https://example.org', LUCY_MEMORY_PERMISSIONS: 'memory:read' };
-  const entry = { command: 'new', args: ['bin'], env };
+  const { env } = hermesEntry;
   const extra = "REGION_CODE: '08' # keep\n  ", prefix = 'mcp_servers: {other: {}, ', suffix = ', last: {}}\n\n';
-  const text = prefix + 'lucy: {timeout: 030, args: [old, extra], env: {LUCY_MEMORY_TOKEN: old, '
+  const text = prefix + 'lucy: {timeout: 030, args: [old, extra], env: {LUCY_MEMORY_TOKEN: # keep token comment\n  "old", '
     + JSON.stringify(env).slice(1, -1) + ', ' + extra + '}}' + suffix;
-  const updated = editYaml(text, entry, account, 'linux');
+  const updated = editYaml(text, hermesEntry, account, 'linux');
+  assert.ok(updated.includes('# keep token comment\n'));
   assert.ok(updated.startsWith(prefix) && updated.endsWith(suffix) && updated.includes(extra) && updated.includes('timeout: 030'));
-  assert.deepEqual(YAML.parse(updated).mcp_servers.lucy, { ...entry, timeout: 30, env: { ...env, REGION_CODE: '08' } });
+  assert.deepEqual(YAML.parse(updated).mcp_servers.lucy, { ...hermesEntry, timeout: 30, env: { ...env, REGION_CODE: '08' } });
   assert.equal(editYaml(updated, false, account, 'linux'), 'mcp_servers: {other: {}, last: {}}\n\n');
 });
 test('Hermes refuses invalid or unmanaged YAML before reading a key or accessing credentials', async (t) => {
@@ -629,6 +670,23 @@ test('Hermes refuses non-regular, symlinked and read-only configs before credent
     assert.equal(read(path), 'theme: dark');
   }
   chmodSync(path, 0o600);
+  const { ctimeMs } = statSync(path);
+  await cli(removeHermes);
+  assert.deepEqual([statSync(path).ctimeMs, read(path)], [ctimeMs, 'theme: dark']);
+});
+test('Hermes refuses a Windows ACL denying writes before credential access', { skip: process.platform !== 'win32' }, async (t) => {
+  const { home, options, cli, calls } = fixture(t), path = join(home, 'config.yaml');
+  options.environment.HERMES_HOME = home;
+  writeFileSync(path, 'theme: dark');
+  const user = childProcess.execFileSync('whoami.exe', ['/user', '/fo', 'csv', '/nh'], { encoding: 'utf8' });
+  const sid = `*${user.match(/S-1-[\d-]+/)[0]}`;
+  try {
+    childProcess.execFileSync('icacls.exe', [path, '/deny', `${sid}:(WD)`]);
+    for (const args of [hermes, removeHermes]) assert.equal(await cli(args, 1), 'Client config is read-only.\n');
+    assert.deepEqual([read(path), calls], ['theme: dark', []]);
+  } finally {
+    childProcess.execFileSync('icacls.exe', [path, '/remove:d', sid]);
+  }
 });
 test('Hermes on Windows refuses conflicting aliases and normalizes managed env keys', async (t) => {
   const { home, options, cli, calls } = fixture(t, 'win32'), path = join(home, configs.hermes);
