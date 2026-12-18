@@ -23,6 +23,9 @@ export function validateCanonicalRecallResponse(value, request) {
   if (!request || !matchesScope(value.scope, request.scope)) throw new MalformedResponseError('Canonical recall response scope does not match the request.');
   validateRecallResults(value.results, request);
   for (const result of value.results) {
+    if ('memory_id' in result && result.version === null) {
+      throw new MalformedResponseError('Canonical recall result cannot include memory_id without a positive version.');
+    }
     if (!matchesScope(result.scope, value.scope) || !matchesScope(result.scope, request.scope)
       || result.provenance.record_id !== result.record_id) {
       throw new MalformedResponseError('Canonical recall response violates scope or provenance record binding.');

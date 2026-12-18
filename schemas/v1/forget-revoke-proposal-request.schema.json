@@ -1,0 +1,49 @@
+{
+  "$id": "https://schemas.trylucy.ai/agent-memory/v1/forget-revoke-proposal-request.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "idempotency_key": {
+      "$ref": "https://schemas.trylucy.ai/agent-memory/v1/common.schema.json#/$defs/idempotencyKey",
+      "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}(?![\\s\\S])",
+      "type": "string"
+    },
+    "justification": {
+      "$ref": "https://schemas.trylucy.ai/agent-memory/v1/common.schema.json#/$defs/justification",
+      "pattern": "[^\\t\\n\\v\\f\\r \\u001c-\\u001f\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff]",
+      "type": "string"
+    },
+    "key": {
+      "$ref": "https://schemas.trylucy.ai/agent-memory/v1/common.schema.json#/$defs/key",
+      "pattern": "^[a-z](?:[a-z0-9]|[._-](?=[a-z0-9])){0,127}(?![\\s\\S])",
+      "type": "string"
+    },
+    "memory_id": {
+      "$ref": "https://schemas.trylucy.ai/agent-memory/v1/common.schema.json#/$defs/memoryId",
+      "pattern": "^mem_[A-Za-z0-9_-]+(?![\\s\\S])",
+      "type": "string"
+    },
+    "operation": {
+      "enum": ["forget", "revoke"]
+    },
+    "record_id": {
+      "maxLength": 256,
+      "minLength": 1,
+      "pattern": "^[^\\t\\n\\v\\f\\r \\u001c-\\u001f\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff]+(?![\\s\\S])",
+      "type": "string"
+    },
+    "scope": {
+      "$ref": "https://schemas.trylucy.ai/agent-memory/v1/common.schema.json#/$defs/scope"
+    },
+    "source_ref": {
+      "$ref": "https://schemas.trylucy.ai/agent-memory/v1/common.schema.json#/$defs/sourceRef"
+    }
+  },
+  "required": ["operation", "key", "scope", "justification", "idempotency_key"],
+  "oneOf": [
+    { "properties": { "record_id": true }, "required": ["record_id"] },
+    { "properties": { "memory_id": true }, "required": ["memory_id"] }
+  ],
+  "title": "Forget or revoke memory proposal request",
+  "type": "object"
+}

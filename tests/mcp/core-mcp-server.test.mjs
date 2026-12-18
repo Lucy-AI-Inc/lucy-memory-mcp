@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
@@ -419,7 +420,7 @@ test('generic MCP client completes handshake, tools/list, and all three calls th
   assert.equal(recallScopes[2].properties.id.maxLength, 128);
   assert.equal(recallTool.annotations.idempotentHint, false);
   const proposeTool = listed.tools.find(({ name }) => name === 'memory_propose');
-  assert.equal(proposeTool.inputSchema.oneOf.length, 2);
+  assert.equal(proposeTool.inputSchema.oneOf.length, 3);
   const [createBranch, replaceBranch] = proposeTool.inputSchema.oneOf;
   assert.equal(createBranch.properties.operation.const, 'create');
   assert.equal(replaceBranch.properties.operation.const, 'replace');
@@ -436,7 +437,7 @@ test('generic MCP client completes handshake, tools/list, and all three calls th
   assert.equal(proposeTool.inputSchema.$defs.common.$defs.content.maxLength, 2000);
   assert.equal(proposeTool.inputSchema.$defs.common.$defs.justification.maxLength, 500);
   assert.equal(proposeTool.inputSchema.$defs.common.$defs.idempotencyKey.format, 'uuid');
-  for (const branch of [createBranch, replaceBranch]) {
+  for (const branch of proposeTool.inputSchema.oneOf) {
     const scopes = branch.properties.scope.oneOf;
     assert.deepEqual(scopes.map(({ properties }) => properties.kind.const), ['user', 'workspace', 'project']);
     assert.deepEqual(scopes.map(({ required }) => required), [['kind'], ['kind'], ['kind', 'id']]);
@@ -461,6 +462,67 @@ test('generic MCP client completes handshake, tools/list, and all three calls th
   assert.equal(status.isError, undefined);
   assert.equal(status.structuredContent.id, 'proposal_test');
   assert.equal(client.getProtocolEra(), 'legacy');
+});
+
+test('forget and revoke accept exactly one recall target in both MCP schema and client', async (t) => {
+  const ajv = new Ajv2020({ strict: true });
+  addFormats(ajv);
+  const validate = ajv.compile(MCP_SCHEMAS.proposalInput);
+  const record_id = '298c25b6e3f734c8f184c1b54c213c0c32713c5cb9110c71675c01a95f440add';
+  const memory_id = 'mem_123';
+  const calls = [];
+  const client = await inMemoryHarness(t, async ({ payload }) => {
+    const request = JSON.parse(payload);
+    calls.push(request);
+    return response({
+      ...proposalFixture(), operation: request.operation,
+      requested: { memory_id, expected_version: 3, key: request.key, kind: 'rule', scope: USER },
+    });
+  });
+  for (const operation of ['forget', 'revoke']) {
+    const base = {
+      operation, key: 'rules.compute.max-local-resources', scope: USER, justification: 'User preference changed',
+      idempotency_key: '55e44192-3bb3-44b9-a383-2a7788bf63ec',
+    };
+    for (const target of [{ record_id }, { record_id: 'rec_\u{1F600}' }, { record_id: 'a'.repeat(256) }, { memory_id, source_ref: 'conversation:preference' }]) {
+      const args = { ...base, ...target, idempotency_key: randomUUID() };
+      assert.equal(validate(args), true);
+      const result = await client.callTool({ name: 'memory_propose', arguments: args });
+      assert.equal(result.structuredContent.status, 'pending');
+      assert.deepEqual(calls.at(-1), args);
+    }
+    for (const invalid of [{}, { record_id, memory_id }, { record_id: '' }, { record_id: '   ' }, { record_id: 'rec 1' }, { memory_id: record_id },
+      { record_id: 'a'.repeat(257) }, { record_id: 'rec_1\n' }, { record_id: '\ufeff' },
+      { record_id: '\u0085' }, { record_id: '\u001c' },
+      { record_id, justification: '   ' }, { memory_id, justification: '\u00a0' }, { record_id, justification: '\ufeff' },
+      { record_id, justification: '\u0085' }, { record_id, justification: '\u001c' },
+      { record_id, idempotency_key: `urn:uuid:${base.idempotency_key}` },
+      { record_id, content: 'new' }, { memory_id, expected_version: 1 }, { memory_id, kind: 'rule' }]) {
+      const args = { ...base, ...invalid };
+      assert.equal(validate(args), false);
+      const result = await client.callTool({ name: 'memory_propose', arguments: args });
+      assert.equal(errorPayload(result).code, 'validation_failure');
+    }
+  }
+  assert.equal(calls.length, 8);
+});
+
+test('forget status accepts the next version, rejects mismatched targets and maps stale conflicts', async (t) => {
+  const approved = JSON.parse(readFileSync(new URL('../../fixtures/v1/positive/proposal-approved.json', import.meta.url)));
+  approved.operation = 'forget';
+  const { key, scope, memory_id } = approved.requested;
+  const args = { operation: 'forget', key, scope, memory_id, justification: 'Outdated', idempotency_key: proposeRequest().idempotency_key };
+  let upstream = response(approved);
+  const client = await inMemoryHarness(t, async () => upstream);
+  const propose = (request) => client.callTool({ name: 'memory_propose', arguments: request });
+  assert.deepEqual((await propose(args)).structuredContent, approved);
+  const status = await client.callTool({ name: 'memory_proposal_status', arguments: { proposal_id: approved.id } });
+  assert.deepEqual(status.structuredContent, approved);
+  assert.equal(errorPayload(await propose({ ...args, memory_id: 'mem_other' })).code, 'malformed_response');
+  upstream = errorResponse('conflict', 409);
+  assert.equal(errorPayload(await propose(args)).code, 'lifecycle_conflict');
+  upstream = errorResponse('version_conflict', 409);
+  assert.equal(errorPayload(await propose(args)).code, 'version_conflict');
 });
 
 test('pinned 2026-07-28 client negotiates the modern era over stdio', async (t) => {
@@ -684,6 +746,18 @@ test('memory_recall forwards the score opt-in and returns ranked and unranked sc
   assert.equal(errorPayload(unexpected).code, 'malformed_response');
 });
 
+test('MCP recall schema accepts include_identity only as an optional boolean', () => {
+  const ajv = new Ajv2020({ strict: true });
+  addFormats(ajv);
+  const validate = ajv.compile(LUCY_MEMORY_TOOLS[0].inputSchema);
+  assert.equal(validate(recallRequest()), true);
+  assert.equal(validate({ ...recallRequest(), include_identity: true }), true);
+  assert.equal(validate({ ...recallRequest(), include_identity: false }), true);
+  for (const include_identity of ['true', 1, null, [], {}]) {
+    assert.equal(validate({ ...recallRequest(), include_identity }), false);
+  }
+});
+
 test('MCP schemas preserve frozen inputs and advertise the strict canonical recall output', () => {
   assert.equal(LUCY_MEMORY_TOOLS[0].inputSchema, MCP_SCHEMAS.recallInput);
   assert.equal(LUCY_MEMORY_TOOLS[0].outputSchema, MCP_SCHEMAS.canonicalRecallOutput);
@@ -897,7 +971,7 @@ test('tool annotations are deeply immutable across server instances', async (t) 
   const status = listed.tools.find(({ name }) => name === 'memory_proposal_status');
   assert.equal(recall.annotations.readOnlyHint, true);
   assert.equal(recall.annotations.idempotentHint, false);
-  assert.equal(propose.annotations.destructiveHint, false);
+  assert.equal(propose.annotations.destructiveHint, true);
   assert.equal(propose.annotations.idempotentHint, true);
   assert.equal(status.annotations.readOnlyHint, true);
   assert.equal(status.annotations.idempotentHint, false);

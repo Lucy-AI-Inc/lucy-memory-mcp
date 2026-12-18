@@ -197,6 +197,7 @@ test("all public schemas compile under JSON Schema 2020-12", async () => {
       "contract-document.schema.json",
       "create-proposal-request.schema.json",
       "error.schema.json",
+      "forget-revoke-proposal-request.schema.json",
       "memory-version-state.schema.json",
       "memory.schema.json",
       "proposal-status.schema.json",

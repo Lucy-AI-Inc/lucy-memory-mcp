@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import * as api from '../../src/client/index.mjs';
-import { toRecallRequestDto } from '../../src/client/validation.mjs';
+import { toProposalRequestDto, toRecallRequestDto } from '../../src/client/validation.mjs';
 
 const {
   AgentMemoryClient, AuthenticationFailureError, AuthorizationFailureError, InternalLucyError, InvalidKeyError,
@@ -56,6 +56,17 @@ test('recall uses deterministic transport-neutral operation with authentication'
   assert.equal('url' in wire.calls[0], false);
 });
 
+test('recall accepts include_identity only as an optional boolean', async () => {
+  const request = { scope: USER, query: 'profile' };
+  const wire = capture(recall());
+  const client = makeClient(wire.transport);
+  for (const input of [request, { ...request, include_identity: true }, { ...request, include_identity: false }]) {
+    await client.recall(requestJson(input));
+    assert.deepEqual(JSON.parse(wire.calls.at(-1).payload), input);
+  }
+  assert.throws(() => api.validateRecallRequest({ ...request, include_identity: 'true' }), ValidationFailureError);
+});
+
 test('canonical recall uses its strict projection operation and rejects structurally incoherent results', async () => {
   const wire = capture(canonicalRecall());
   const client = makeClient(wire.transport);
@@ -67,6 +78,97 @@ test('canonical recall uses its strict projection operation and rejects structur
   await assert.rejects(makeClient(async () => reply({ ...canonicalRecall(), unexpected: true })).recallCanonical(request), MalformedResponseError);
   await assert.rejects(makeClient(async () => reply((({ notices, ...body }) => body)(canonicalRecall()))).recallCanonical(request), MalformedResponseError);
   await assert.rejects(makeClient(async () => reply({ ...canonicalRecall(), results: [{ ...canonicalRecall().results[0], provenance: { ...canonicalRecall().results[0].provenance, record_id: 'other' } }] })).recallCanonical(request), MalformedResponseError);
+});
+
+test('canonical recall schema requires a nullable version and allows an optional memory_id', () => {
+  const body = canonicalRecall();
+  const request = { scope: USER, query: 'Ada' };
+  const withIdentity = { ...request, include_identity: true };
+  delete body.results[0].version;
+  assert.throws(() => api.validateCanonicalRecallResponse(body, request), MalformedResponseError);
+  body.results[0].version = null;
+  assert.equal(api.validateCanonicalRecallResponse(body, request).results[0].version, null);
+  assert.equal(api.validateCanonicalRecallResponse(body, withIdentity).results[0].version, null);
+  body.results[0].memory_id = 'mem_123';
+  assert.throws(() => api.validateCanonicalRecallResponse(body, withIdentity), MalformedResponseError);
+  body.results[0].version = 3;
+  assert.equal(api.validateCanonicalRecallResponse(body, withIdentity).results[0].memory_id, 'mem_123');
+  const inherited = Object.assign(Object.create({ include_identity: true }), request);
+  for (const input of [request, { ...request, include_identity: false }, inherited]) {
+    assert.throws(() => api.validateCanonicalRecallResponse(body, input), MalformedResponseError);
+  }
+});
+
+test('canonical recall validates public identity and positive versions', async () => {
+  const body = canonicalRecall();
+  const request = requestJson({ scope: USER, query: 'Ada', include_identity: true });
+  const client = makeClient(capture(body).transport);
+  body.results[0].memory_id = 'mem_123';
+  body.results[0].version = 3;
+  assert.deepEqual((await client.recallCanonical(request)).results[0], { ...canonicalRecall().results[0], memory_id: 'mem_123', version: 3 });
+  body.results[0].version = 0;
+  await assert.rejects(client.recallCanonical(request), MalformedResponseError);
+  body.results[0].version = 3;
+  body.results[0].memory_id = 'not-public';
+  await assert.rejects(client.recallCanonical(request), MalformedResponseError);
+});
+
+test('forget and revoke require a valid record_id and non-blank justification', () => {
+  const { key, scope, justification, idempotency_key } = create();
+  const limit = '\u{1F600}'.repeat(256);
+  for (const operation of ['forget', 'revoke']) {
+    const request = { operation, key, scope, justification, idempotency_key, record_id: 'rec_\u{1F600}' };
+    assert.equal(api.validateProposalRequest(request), request);
+    assert.equal(api.validateProposalRequest({ ...request, record_id: limit, source_ref: limit }).record_id, limit);
+    for (const source_ref of [undefined, '\uD800', '\uDFFF', `${limit}a`]) {
+      assert.throws(() => api.validateProposalRequest({ ...request, source_ref }), ValidationFailureError);
+    }
+    for (const record_id of ['', '   ', 'rec 1', 'rec_1\n', '\u0085', '\u001c', '\ufeff', '\uD800', '\uDFFF', `${limit}a`]) {
+      assert.throws(() => api.validateProposalRequest({ ...request, record_id }), ValidationFailureError);
+    }
+    for (const justification of ['   ', '\u00a0', '\u0085', '\u001c', '\ufeff']) {
+      assert.throws(() => api.validateProposalRequest({ ...request, justification }), ValidationFailureError);
+    }
+    assert.throws(() => api.validateProposalRequest({ ...request, idempotency_key: 'urn:uuid:55e44192-3bb3-44b9-a383-2a7788bf63ec' }), ValidationFailureError);
+  }
+});
+
+test('forget rejects non-enumerable content before building the proposal DTO', () => {
+  const { key, scope, justification, idempotency_key } = create();
+  const request = { operation: 'forget', record_id: 'rec_1', key, scope, justification, idempotency_key };
+  Object.defineProperty(request, 'content', { value: 'new' });
+  assert.throws(() => toProposalRequestDto(request), ValidationFailureError);
+});
+
+test('approved forget and revoke require the next memory version', () => {
+  for (const operation of ['forget', 'revoke']) {
+    const body = fixture('positive/proposal-approved');
+    body.operation = operation;
+    body.requested.expected_version = 7;
+    body.result.memory_version = 8;
+    assert.equal(api.validateProposalResponse(body), body);
+    for (const version of [1, 7, 100]) {
+      body.result.memory_version = version;
+      assert.throws(() => api.validateProposalResponse(body), MalformedResponseError);
+    }
+  }
+});
+
+test('v1 recall requires identity opt-in and binds memory_id to the receipt', () => {
+  const body = fixture('positive/recall-response');
+  const request = { query: 'indentation', scope: body.scope };
+  const withIdentity = { ...request, include_identity: true };
+  body.results[0].version = 3;
+  body.results[0].receipt.memory_version = 3;
+  body.results[0].memory_id = body.results[0].id;
+  assert.equal(api.validateRecallResponse(body, withIdentity), body);
+  assert.throws(() => api.validateRecallResponse(body), MalformedResponseError);
+  const inherited = Object.assign(Object.create({ include_identity: true }), request);
+  for (const input of [request, { ...request, include_identity: false }, inherited]) {
+    assert.throws(() => api.validateRecallResponse(body, input), MalformedResponseError);
+  }
+  body.results[0].memory_id = 'mem_other';
+  assert.throws(() => api.validateRecallResponse(body, withIdentity), MalformedResponseError);
 });
 
 test('canonical recall accepts semantic matches ranked by the Lucy API', async () => {
@@ -101,7 +203,7 @@ test('recall DTO forwards only explicit boolean score options and rejects invali
   for (const include_scores of [true, false]) {
     assert.equal(toRecallRequestDto({ ...request, include_scores }).include_scores, include_scores);
   }
-  for (const field of ['keys', 'kinds', 'limit', 'include_scores']) {
+  for (const field of ['keys', 'kinds', 'limit', 'include_scores', 'include_identity']) {
     assert.throws(() => toRecallRequestDto({ ...request, [field]: undefined }), ValidationFailureError);
   }
   for (const include_scores of ['true', 1, null]) {
@@ -114,7 +216,7 @@ test('recall DTO forwards only explicit boolean score options and rejects invali
 });
 
 test('recall rejects inherited request fields', () => {
-  const fields = { query: 'Ada', scope: USER, keys: ['profile.name'], kinds: ['fact'], limit: 1, include_scores: true };
+  const fields = { query: 'Ada', scope: USER, keys: ['profile.name'], kinds: ['fact'], limit: 1, include_scores: true, include_identity: true };
   for (const field of Object.keys(fields)) {
     const { [field]: value, ...request } = fields;
     assert.throws(() => api.validateRecallRequest(Object.assign(Object.create({ [field]: value }), request)), ValidationFailureError);

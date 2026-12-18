@@ -73,7 +73,8 @@ function deepFreeze(value) {
   return value;
 }
 
-const proposalDefinitions = definitionsFor(['create-proposal-request', 'replace-proposal-request']);
+const proposalNames = ['create-proposal-request', 'replace-proposal-request', 'forget-revoke-proposal-request'];
+const proposalDefinitions = definitionsFor(proposalNames);
 const proposalBranch = (name) => {
   const schema = structuredClone(proposalDefinitions[name]);
   delete schema.$defs;
@@ -84,7 +85,7 @@ export const MCP_SCHEMAS = deepFreeze({
   recallInput: publishScope(bundled('recall-request')),
   proposalInput: publishScope({
     type: 'object',
-    oneOf: [proposalBranch('create-proposal-request'), proposalBranch('replace-proposal-request')],
+    oneOf: proposalNames.map(proposalBranch),
     $defs: proposalDefinitions,
   }),
   proposalStatusInput: {

@@ -16,6 +16,11 @@
         "kind": {
           "$ref": "https://schemas.trylucy.ai/agent-memory/v1/common.schema.json#/$defs/memoryKind"
         },
+        "memory_id": {
+          "$ref": "https://schemas.trylucy.ai/agent-memory/v1/common.schema.json#/$defs/memoryId",
+          "pattern": "^mem_[A-Za-z0-9_-]+(?![\\s\\S])",
+          "type": "string"
+        },
         "receipt": {
           "$ref": "https://schemas.trylucy.ai/agent-memory/v1/receipt.schema.json"
         },

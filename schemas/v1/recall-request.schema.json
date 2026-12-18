@@ -3,6 +3,11 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
   "properties": {
+    "include_identity": {
+      "default": false,
+      "description": "Add memory_id alongside version for governed Agent Memory results in either projection. Ordinary canonical results keep version: null and omit memory_id.",
+      "type": "boolean"
+    },
     "include_scores": {
       "default": false,
       "description": "Include each result's ranking score rounded to four decimal places, or zero for unranked matches.",
