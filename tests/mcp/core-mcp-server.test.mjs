@@ -493,7 +493,9 @@ test('forget and revoke accept exactly one recall target in both MCP schema and 
     }
     for (const invalid of [{}, { record_id, memory_id }, { record_id: '' }, { record_id: '   ' }, { record_id: 'rec 1' }, { memory_id: record_id },
       { record_id: 'a'.repeat(257) }, { record_id: 'rec_1\n' }, { record_id: '\ufeff' },
+      { record_id: '\u0085' }, { record_id: '\u001c' },
       { record_id, justification: '   ' }, { memory_id, justification: '\u00a0' }, { record_id, justification: '\ufeff' },
+      { record_id, justification: '\u0085' }, { record_id, justification: '\u001c' },
       { record_id, idempotency_key: `urn:uuid:${base.idempotency_key}` },
       { record_id, content: 'new' }, { memory_id, expected_version: 1 }, { memory_id, kind: 'rule' }]) {
       const args = { ...base, ...invalid };

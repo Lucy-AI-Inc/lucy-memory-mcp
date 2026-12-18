@@ -13,6 +13,8 @@ const schema = (name) => registry.ajv.getSchema(`${SCHEMA_BASE}${name}.schema.js
 const KEY = /^[a-z](?:[a-z0-9]|[._-](?=[a-z0-9])){0,127}$/;
 const PROJECT = /^project_[A-Za-z0-9_-]+$/;
 const MEMORY = /^mem_[A-Za-z0-9_-]+$/;
+const NON_WS = /[^\t\n\v\f\r \u001c-\u001f\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]/;
+const RECORD_ID = new RegExp(`^${NON_WS.source}+$`);
 const PROPOSAL = /^proposal_[A-Za-z0-9_-]+$/;
 const IDEMPOTENCY = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const AUTHORITY = new Set(['tenant', 'tenantid', 'tenantauthority', 'account', 'accountid', 'accountauthority']);
@@ -109,13 +111,13 @@ export function validateProposalRequest(request) {
     if (!Number.isSafeInteger(request.expected_version) || request.expected_version < 1 || request.expected_version > 9007199254740990) throw new ValidationFailureError('replacement requires a valid expected_version.');
   } else if (request.operation === 'forget' || request.operation === 'revoke') {
     commonProposal(request, new Set(['operation', 'record_id', 'memory_id', 'key', 'scope', 'justification', 'idempotency_key', 'source_ref']));
-    if (!/\S/.test(request.justification)) throw new ValidationFailureError('justification must contain non-whitespace text.');
+    if (!NON_WS.test(request.justification)) throw new ValidationFailureError('justification must contain non-whitespace text.');
     if (Object.hasOwn(request, 'record_id') === Object.hasOwn(request, 'memory_id')) {
       throw new ValidationFailureError('Provide exactly one of record_id or memory_id.');
     }
     if (Object.hasOwn(request, 'record_id')) {
       bounded(request.record_id, 'record_id', { max: 256 });
-      if (!/^[^\s\ufeff]+$/.test(request.record_id)) throw new ValidationFailureError('record_id must not contain whitespace.');
+      if (!RECORD_ID.test(request.record_id)) throw new ValidationFailureError('record_id must not contain whitespace.');
     } else if (typeof request.memory_id !== 'string' || !MEMORY.test(request.memory_id)) throw new ValidationFailureError('memory_id must be valid.');
   } else throw new ValidationFailureError('operation must be create, replace, forget or revoke.');
   return request;

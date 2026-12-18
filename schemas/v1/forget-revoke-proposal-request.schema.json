@@ -10,7 +10,7 @@
     },
     "justification": {
       "$ref": "https://schemas.trylucy.ai/agent-memory/v1/common.schema.json#/$defs/justification",
-      "pattern": "[^\\s\\ufeff]",
+      "pattern": "[^\\t\\n\\v\\f\\r \\u001c-\\u001f\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff]",
       "type": "string"
     },
     "key": {
@@ -29,7 +29,7 @@
     "record_id": {
       "maxLength": 256,
       "minLength": 1,
-      "pattern": "^[^\\s\\ufeff]+(?![\\s\\S])",
+      "pattern": "^[^\\t\\n\\v\\f\\r \\u001c-\\u001f\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff]+(?![\\s\\S])",
       "type": "string"
     },
     "scope": {
