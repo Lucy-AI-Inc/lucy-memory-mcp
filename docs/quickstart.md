@@ -99,10 +99,21 @@ Call `memory_propose` with durable, non-sensitive information:
 }
 ```
 
-A `pending` response is not saved memory. Lucy must approve the proposal, or apply an administrator-enabled auto-memory policy, before normal recall can return it.
+A `pending` response is not saved memory. Lucy must approve the proposal through human review or Auto Memory before normal recall can return it.
 
 ## 8. Check status
 
 Use `memory_proposal_status` with the returned proposal ID. Poll with bounded backoff and stop at `approved`, `rejected`, `expired`, or `superseded`; status calls can consume credits.
+
+## 9. Check removal support without changing data
+
+Inspect the host's `tools/list` response without submitting a proposal:
+
+1. Verify that Lucy exposes exactly three tools: `memory_recall`, `memory_propose`, and `memory_proposal_status`.
+2. In `memory_propose`'s `inputSchema`, check `properties.operation` across the `oneOf` branches for all four operations: `create`, `replace`, `forget`, and `revoke`. The last two share an `enum` branch added in v0.2.0.
+
+If `forget` or `revoke` is missing, check the version of the package or checkout the host actually launches. Update it to `0.2.0` or newer, cold-restart the host (fully quit and relaunch it), then refresh its tool list.
+
+[Review the examples](tool-reference.md#forget-and-revoke) before sending a request. Auto Memory can apply a removal immediately, so use a disposable test record for any live check.
 
 Read [Concepts](concepts.md), [Tool reference](tool-reference.md), and [Security](security.md) before production use.

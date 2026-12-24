@@ -31,7 +31,8 @@ Recall approved, active Lucy memory.
   },
   "keys": ["style.indentation"],
   "kinds": ["decision"],
-  "limit": 3
+  "limit": 3,
+  "include_identity": true
 }
 ```
 
@@ -42,15 +43,18 @@ Recall approved, active Lucy memory.
 | `keys` | no | Maximum 20 keys |
 | `kinds` | no | `fact`, `preference`, `decision`, `rule`, `context` |
 | `limit` | no | Integer 1-20; default 3. Trailing results are omitted if the response would exceed 65536 bytes. |
+| `include_identity` | no | Boolean; default `false`. Set to `true` to request `memory_id` and `version` for governed records. Ordinary or legacy records can have `version: null` and omit `memory_id`. |
 | `include_scores` | no | Boolean; default `false`. When `true`, each result includes its ranking `score` rounded to four decimal places, or `0` for unranked matches. When `false` or omitted, results omit `score`. |
 
 Request limit: 8192 UTF-8 bytes.
 
 ### Response
 
+This governed result shows `include_identity: true`. Every result has a `record_id`. Ordinary or legacy records may have `version: null`, no `memory_id`, and `key: null`.
+
 ```json
 {
-  "schema_version": "1",
+  "schema_version": "canonical-recall-1",
   "request_id": "req_abc",
   "as_of": "2026-08-24T12:06:00Z",
   "consistency": "canonical_active",
@@ -60,8 +64,8 @@ Request limit: 8192 UTF-8 bytes.
   },
   "results": [
     {
-      "schema_version": "1",
-      "id": "mem_123",
+      "record_id": "record_123",
+      "memory_id": "mem_123",
       "version": 1,
       "key": "style.indentation",
       "kind": "decision",
@@ -71,28 +75,14 @@ Request limit: 8192 UTF-8 bytes.
       },
       "content": "Use tabs for indentation.",
       "status": "active",
-      "receipt": {
-        "schema_version": "1",
-        "id": "rcpt_123_v1",
-        "memory_id": "mem_123",
-        "memory_version": 1,
-        "key": "style.indentation",
-        "kind": "decision",
-        "scope": {
-          "kind": "project",
-          "id": "project_abc"
-        },
-        "lifecycle": "active",
-        "authority": {
-          "type": "human_approved"
-        },
-        "authoritative_at": "2026-08-24T12:05:00Z",
-        "issued_at": "2026-08-24T12:06:00Z",
-        "provenance": {
-          "type": "governed_record",
-          "ref": "prov_123"
-        },
-        "relations": []
+      "persisted": true,
+      "approval_status": "user_approved",
+      "provenance": {
+        "type": "lucy_canonical",
+        "record_id": "record_123",
+        "proposal_id": "proposal_456",
+        "canonical_payload_hash": null,
+        "written_at": "2026-08-24T12:05:00Z"
       }
     }
   ],
@@ -130,10 +120,7 @@ Create a governed proposal. Success can be pending, approved, rejected, expired,
 }
 ```
 
-Create must not include:
-
-- `memory_id`
-- `expected_version`
+Create must not include `memory_id`, `expected_version`, or `record_id`.
 
 ### Replace arguments
 
@@ -154,7 +141,52 @@ Create must not include:
 }
 ```
 
-Replace must not include `kind`. The existing memory kind is retained.
+Replace requires `memory_id`, `expected_version`, and `content`. Keep the existing key and scope. Omit `kind` and `record_id`; the existing kind is retained.
+
+### Forget and revoke
+
+Starting in v0.2.0, request removal through `memory_propose`. Use `memory:read` for recall and status checks and `memory:propose` to submit the request.
+
+**Auto Memory may approve the request immediately**; otherwise it awaits human approval in Lucy. Confirm the user's explicit intent and verify the exact target before submitting.
+
+1. Call `memory_recall` in the target scope. Set `include_identity: true` when looking for a governed `memory_id`. Check the content, key, and scope. If multiple records match, ask the user to clarify. If nothing matches, stop.
+2. Send **exactly one** identifier from recall: `record_id` for a legacy record or `memory_id` when available for a governed record. **Never both and never neither.** Never substitute a `proposal_id`.
+3. Use the same `scope` and a valid nonempty `key`. Preserve any existing key. For a legacy record with `key: null`, supply a key of 1-128 characters starting with a lowercase ASCII letter. Use lowercase ASCII letters and digits with single `.`, `_`, or `-` separators between them. Include a non-whitespace `justification` and a fresh UUID `idempotency_key`. Reuse the UUID only when retrying the identical request.
+4. Omit `content`, `kind`, and `expected_version`. Lucy resolves the target version for removal. `source_ref` is optional.
+
+#### Forget by record ID
+
+```json
+{
+  "operation": "forget",
+  "record_id": "record_123",
+  "key": "style.indentation",
+  "scope": { "kind": "project", "id": "project_abc" },
+  "justification": "The user asked to forget the old indentation preference for this project.",
+  "idempotency_key": "123e4567-e89b-42d3-a456-426614174003"
+}
+```
+
+#### Revoke by memory ID
+
+```json
+{
+  "operation": "revoke",
+  "memory_id": "mem_123",
+  "key": "style.indentation",
+  "scope": { "kind": "project", "id": "project_abc" },
+  "justification": "The project owner withdrew the rule requiring tabs for indentation.",
+  "idempotency_key": "123e4567-e89b-42d3-a456-426614174004"
+}
+```
+
+#### Confirm removal
+
+Inspect the proposal's `status`. Neither transport success nor an empty search result confirms removal.
+
+- `pending`: Tell the user that approval is outstanding and the memory remains active. Do not resubmit. Poll `memory_proposal_status` with the returned `id` as `proposal_id`. Limit attempts and use bounded backoff; status checks can consume credits. Stop at `approved`, `rejected`, `expired`, or `superseded`.
+- `approved`: The record leaves active recall. Lucy preserves the audit history.
+- `rejected`, `expired`, or `superseded`: The proposal did not remove the memory. If the record changed, recall it again before deciding how to proceed.
 
 ### Proposal field limits
 
@@ -258,4 +290,4 @@ These are not aliases and must not be added by a host:
 - `memory_delete`
 - `memory_restore`
 
-Human approval, rejection, forgetting, and restoration remain Lucy-side actions.
+Agents can request removal through `memory_propose`, but there is no direct erasure tool. Lucy controls approval, rejection, execution, and restoration.

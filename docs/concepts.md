@@ -6,7 +6,7 @@ The MCP server validates requests and sends them to the Lucy API.
 
 ## Behavior guarantees
 
-- A proposal is not saved memory until Lucy approves it.
+- Only an approved proposal changes active memory.
 - Normal recall returns approved, active memory.
 - Local notes and session state do not become canonical memory.
 - The integration does not silently write a second durable copy.
@@ -17,10 +17,10 @@ The MCP server validates requests and sends them to the Lucy API.
 | Tool | Permission | Purpose |
 |---|---|---|
 | `memory_recall` | `memory:read` | Recall approved active memory |
-| `memory_propose` | `memory:propose` | Propose a create or replacement |
+| `memory_propose` | `memory:propose` | Request create, replace, forget, or revoke |
 | `memory_proposal_status` | `memory:read` | Read a proposal's current state |
 
-The MCP server has no approval, deletion, restoration, or administrative tool.
+All four operations use `memory_propose`. Lucy controls approval and execution. The MCP server has no approval, deletion, restoration, or administrative tool.
 
 ## Memory kinds
 
@@ -61,32 +61,17 @@ The credential determines the caller's tenant and account authority. A project s
 
 ## Proposal lifecycle
 
-```text
-pending
-  |-- approved
-  |-- rejected
-  |-- expired
-  +-- superseded
-```
+**Proposal states** describe a request. `pending` means it awaits a decision. `approved`, `rejected`, `expired`, and `superseded` are terminal states.
 
-Proposal states are terminal after they leave `pending`.
-
-With the default policy, a person reviews the proposal in Lucy. If an administrator enables auto memory, Lucy may apply that policy immediately. The MCP client still only proposes.
+Only Lucy can approve a proposal, never the agent or MCP server. By default, a human reviews it in Lucy. If a user or administrator enables Auto Memory, Lucy may approve even a `forget` or `revoke` request immediately instead of leaving it `pending`. Always check the returned `status`.
 
 ## Memory lifecycle
 
-```text
-active
-  |-- superseded
-  |-- revoked
-  +-- forgotten
-```
-
-Normal recall returns `active` memory with `consistency: "canonical_active"`.
+**Memory states** describe a record: `active`, `superseded`, `revoked`, or `forgotten`. Normal recall returns only `active` memory with `consistency: "canonical_active"`.
 
 ## Create
 
-A create proposal introduces memory under a key and scope. It includes:
+Use `create` for a new memory under a key and scope. It includes:
 
 - `operation: "create"`
 - `key`
@@ -100,7 +85,7 @@ Lucy prevents more than one active memory for the same tenant, scope, and key.
 
 ## Replace
 
-A replacement keeps the same memory identity and creates a new version. It includes:
+Use `replace` to update an existing memory's content. Approval activates the new version under the same identity and supersedes the prior version. The request includes:
 
 - `operation: "replace"`
 - `memory_id`
@@ -110,6 +95,13 @@ A replacement keeps the same memory identity and creates a new version. It inclu
 - `idempotency_key`
 
 The key, kind, and scope cannot change. If `expected_version` is stale, Lucy returns `version_conflict`.
+
+## Forget and revoke
+
+- Use `forget` when the user explicitly asks Lucy to forget a specific memory. On approval, it becomes `forgotten`.
+- Use `revoke` when the user withdraws a previously authorized rule or preference. On approval, it becomes `revoked`.
+
+Both operations remove the target from active recall on approval while preserving its audit history. A `pending`, `rejected`, `expired`, or `superseded` proposal does not remove the memory. See the [request examples](tool-reference.md#forget-and-revoke).
 
 ## Receipts
 

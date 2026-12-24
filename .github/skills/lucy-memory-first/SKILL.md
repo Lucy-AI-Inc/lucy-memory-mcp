@@ -54,7 +54,7 @@ If an applicable recalled rule blocks or conditions the action, do not proceed: 
 }
 ```
 
-`query` and `scope` are required. `keys`, `kinds`, `limit`, and `include_scores` are optional. Valid scopes are exactly `{ "kind": "user" }`, `{ "kind": "workspace" }`, and `{ "kind": "project", "id": "project_<id>" }`. Valid kinds are `fact`, `preference`, `decision`, `rule`, and `context`. `limit` is 1–20 (default 3); `keys` accepts at most 20 unique exact keys.
+`query` and `scope` are required. `keys`, `kinds`, `limit`, `include_identity`, and `include_scores` are optional. Valid scopes are exactly `{ "kind": "user" }`, `{ "kind": "workspace" }`, and `{ "kind": "project", "id": "project_<id>" }`. Valid kinds are `fact`, `preference`, `decision`, `rule`, and `context`. `limit` is 1–20 (default 3); `keys` accepts at most 20 unique exact keys.
 
 `keys` does exact matching only; it does not support prefixes or wildcards. Use conventions such as `rules.core.*` in key names, put the convention and topic in `query`, and pass only known full keys in `keys`.
 
@@ -137,7 +137,22 @@ Create requires `operation`, `key`, `kind`, `scope`, `content`, `justification`,
 }
 ```
 
-Replace requires `operation`, `memory_id`, `expected_version`, `key`, `scope`, `content`, `justification`, and `idempotency_key`. `source_ref` is optional. Populate identity and version only through the safe procedure above, keep the exact key and scope, and omit `kind`; replace cannot change key, kind, or scope.
+Replace requires `operation`, `memory_id`, `expected_version`, `key`, `scope`, `content`, `justification`, and `idempotency_key`. `source_ref` is optional. Populate identity and version only through the safe procedure above, keep the exact key and scope, and omit `kind` and `record_id`; replace cannot change key, kind, or scope.
+
+### Forget or revoke a memory
+
+Use `forget` only when the user explicitly asks to forget a specific memory, or `revoke` when they explicitly withdraw a rule or preference. Auto Memory may apply the request immediately; otherwise it awaits approval in Lucy.
+
+1. Call `memory_recall` in the target scope with `include_identity: true` when looking for a governed `memory_id`. Verify the content, key, and scope. If multiple records match, ask the user to clarify before acting. If nothing matches, report that and stop.
+2. Call `memory_propose` with `operation` set to `forget` or `revoke` and **exactly one** identifier from recall: `record_id` for a legacy record or `memory_id` when available for a governed record. Never send both, neither, or a `proposal_id`.
+3. Include the same `scope` and a valid nonempty `key`. Preserve any existing key; supply a valid nonempty key even for legacy keyless records. Include a non-whitespace `justification` and a fresh UUID `idempotency_key` (reuse only for an identical retry). Omit `content`, `kind`, and `expected_version`.
+4. Check the returned `status`. If `pending`, report that the memory remains active pending approval. Do not resubmit. To check later, poll `memory_proposal_status` with `{ "proposal_id": "<id>" }` using the returned `id`. Bound the number of checks; each can consume credits.
+
+Never infer removal from transport success, an empty search result, or a `rejected`, `expired`, or `superseded` status. Only report removal from active recall after `approved`. Lucy preserves audit history.
+
+> **Pending:** I asked Lucy to forget your old indentation preference. It remains active until Lucy approves the request.
+
+> **After approval:** Lucy approved the request. Your old indentation preference is no longer in active recall. Lucy kept the audit history.
 
 ## Safety and selection
 
@@ -149,14 +164,16 @@ Replace requires `operation`, `memory_id`, `expected_version`, `key`, `scope`, `
 
 ## Verify authority
 
-A successful `memory_propose` call is not necessarily saved. If it returns `pending`, call `memory_proposal_status` with only:
+A successful `memory_propose` call does not prove the change took effect. If it returns `pending`, use the returned `id` to call `memory_proposal_status` with only:
 
 ```json
 { "proposal_id": "proposal_456" }
 ```
 
-Alternatively, recall later with `memory_recall`. Treat a memory as saved only when the proposal is `approved` and the memory is active and recallable. Never imply that a pending, rejected, expired, or superseded proposal is active memory.
+Limit polling attempts and use bounded backoff; status checks can consume credits. Stop when the status is no longer `pending`.
 
-Mention briefly that you proposed or saved a memory, accurately reflecting its checked status.
+For creates and replacements, recall later with `memory_recall` to verify active memory. Treat a memory as saved only when the proposal is `approved` and the memory is active and recallable. Never imply that a pending, rejected, expired, or superseded proposal is active memory. Never infer removal from an empty search alone.
+
+Briefly report the requested operation and its verified outcome.
 
 Use exactly these three tools: `memory_recall`, `memory_propose`, and `memory_proposal_status`.

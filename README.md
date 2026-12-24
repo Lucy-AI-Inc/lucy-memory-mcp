@@ -9,8 +9,6 @@ Use it when you want to:
 - propose durable facts for review without granting an agent direct write access;
 - inspect whether a proposal is still pending or has reached a final state.
 
-Lucy remains the authority for durable memory. The agent can recall approved memory and propose changes, but it cannot directly write, approve, delete, restore, or resolve memory.
-
 ## Tools and authority
 
 The server exposes exactly three tools:
@@ -21,32 +19,28 @@ The server exposes exactly three tools:
 | `memory_propose` | Proposes to create, replace, forget, or revoke a memory | `memory:propose` |
 | `memory_proposal_status` | Returns the current state and approved result of a proposal | `memory:read` |
 
-There is no direct `memory:write` tool and no MCP tool for approval, deletion, restoration, or other administrative actions. Tenant and account authority come from the Lucy credential; clients do not submit tenant or account IDs.
+The Lucy credential determines tenant and account authority; clients do not submit tenant or account IDs. Only Lucy can approve or apply a change. The agent has no direct write, delete, approval, or restoration tool.
+
+### Can I ask my agent to forget something?
+
+> Forget my old indentation preference for this project.
+
+Starting in v0.2.0, an agent with `memory:read` and `memory:propose` can locate the record with `memory_recall` and request removal through `memory_propose` using `forget` or `revoke`.
+
+With Auto Memory enabled, either request can take effect immediately. Otherwise it waits for human approval in Lucy. While pending, the existing memory stays active. After approval, the record leaves active recall, but Lucy preserves the audit history. See the [forget and revoke examples](docs/tool-reference.md#forget-and-revoke).
 
 ## Proposal lifecycle
 
-`memory_propose` creates a proposal. Transport success alone does not mean the memory was saved: inspect the returned `status`. A `pending` proposal is not saved or recallable.
+Transport success alone does not mean a change took effect. Inspect the `status` returned by `memory_propose` before reporting success. If `pending`, check `memory_proposal_status` with the proposal's `id` as `proposal_id`. Limit polling attempts and use bounded backoff; status checks can consume credits.
 
-```text
-durable fact or decision
-        |
-        v
-memory_propose
-        |
-        v
-pending proposal  ---------> rejected / expired / superseded
-        |
-        v
-Lucy approval or human-enabled auto-memory policy
-        |
-        v
-approved active memory
-        |
-        v
-memory_recall
-```
+Only an `approved` proposal changes active memory. `rejected`, `expired`, and `superseded` proposals leave it unchanged.
 
-Only approved, active memory is recallable. A replacement also remains a proposal: the current version stays active until Lucy approves the replacement, then the prior version becomes superseded and the new version becomes active.
+| Operation | Effect on approval |
+|---|---|
+| `create` | The new memory becomes `active`. |
+| `replace` | The new version becomes `active` and the prior version becomes `superseded`. |
+| `forget` | The record becomes `forgotten` and leaves active recall. Lucy preserves its audit history. |
+| `revoke` | The record becomes `revoked` and leaves active recall. Lucy preserves its audit history. |
 
 ## Requirements and source installation
 
@@ -54,7 +48,7 @@ Only approved, active memory is recallable. A replacement also remains a proposa
 - npm
 - a credential for the Lucy API with the permissions you intend to use
 
-Until the first registry release is published, install and run it from a trusted source checkout:
+To install and run from a trusted source checkout:
 
 ```bash
 git clone https://github.com/Lucy-AI-Inc/lucy-memory-mcp.git
