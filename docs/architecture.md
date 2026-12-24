@@ -52,7 +52,9 @@ Recall and proposal-status requests are not automatically retried after ambiguou
 
 The Lucy API determines which memories the credential can access. The client never sends a tenant or account ID.
 
-A pending proposal is not recallable memory. Once Lucy approves it, recall can return the active memory and its receipt.
+Lucy tracks proposal states (`pending`, `approved`, `rejected`, `expired`, `superseded`) separately from memory states (`active`, `superseded`, `revoked`, `forgotten`).
+
+A pending proposal leaves active recall unchanged. Approval makes a new memory `active` on `create` or activates the new version and supersedes the prior one on `replace`. Approval of `forget` or `revoke` moves the target to `forgotten` or `revoked`, respectively, removing it from active recall while preserving audit history.
 
 ## Trust boundaries
 
@@ -66,7 +68,9 @@ The runtime accepts only `memory:read` and `memory:propose`. Missing permissions
 
 ### Durable writes
 
-The MCP server can propose a create or replacement. It cannot approve, reject, delete, restore, or otherwise decide a proposal.
+The MCP server submits `create`, `replace`, `forget`, and `revoke` requests through `memory_propose`. Only Lucy applies the server-side approval policy. By default, a human reviews each request in Lucy. If a user or administrator enables Auto Memory, Lucy may approve requests immediately, including `forget` and `revoke` removals.
+
+Neither the agent nor the MCP server can approve requests, bypass review, erase audit history, or restore records.
 
 ### Local state
 

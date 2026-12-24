@@ -1,8 +1,15 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import test from 'node:test';
+import Ajv2020 from 'ajv/dist/2020.js';
+import addFormats from 'ajv-formats';
+import {
+  InvalidKeyError, ValidationFailureError, validateCanonicalRecallResponse,
+  validateProposalRequest, validateRecallRequest,
+} from '../../src/client/index.mjs';
+import { MCP_SCHEMAS } from '../../src/mcp/schemas.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 
@@ -65,4 +72,73 @@ test('README documents the exact three tools and public imports', () => {
   assert.match(readme, /@trylucy\/agent-memory\/hermes/);
   assert.match(readme, /@trylucy\/agent-memory\/onboarding/);
   assert.doesNotMatch(readme, /memory_approve|memory_forget|memory_resolve/);
+});
+
+const reference = readFileSync(resolve(root, 'docs/tool-reference.md'), 'utf8');
+const ajv = new Ajv2020({ strict: true, allErrors: true });
+addFormats(ajv);
+
+function example(heading, schema) {
+  const section = reference.split(`\n${heading}\n`)[1]?.split('\n#')[0];
+  const block = section?.match(/```json\s*([\s\S]*?)```/);
+  assert.ok(block, `Missing JSON example under ${heading}`);
+  const value = JSON.parse(block[1]);
+  const validate = ajv.compile(schema);
+  assert.ok(validate(value), `${heading}: ${ajv.errorsText(validate.errors)}`);
+  return value;
+}
+
+test('canonical recall examples request and return governed identity', () => {
+  const request = example('### Arguments', MCP_SCHEMAS.recallInput);
+  const response = example('### Response', MCP_SCHEMAS.canonicalRecallOutput);
+  validateRecallRequest(request);
+  validateCanonicalRecallResponse(response, request);
+  assert.equal(request.include_identity, true);
+  assert.ok(response.results[0]?.memory_id);
+});
+
+for (const [heading, operation, target, id] of [
+  ['#### Forget by record ID', 'forget', 'record_id', 'record_123'],
+  ['#### Revoke by memory ID', 'revoke', 'memory_id', 'mem_123'],
+]) {
+  test(`${operation} example accepts only one target, a valid key and removal fields`, () => {
+    const request = example(heading, MCP_SCHEMAS.proposalInput);
+    validateProposalRequest(request);
+    assert.equal(request.operation, operation);
+    const { [target]: targetId, ...untargeted } = request;
+    assert.equal(targetId, id);
+
+    const validate = ajv.compile(MCP_SCHEMAS.proposalInput);
+    for (const invalid of [
+      { ...request, record_id: 'record_123', memory_id: 'mem_123' },
+      untargeted,
+      { ...request, key: '' },
+      { ...request, content: 'Use tabs.' },
+      { ...request, kind: 'decision' },
+      { ...request, expected_version: 1 },
+    ]) {
+      assert.equal(validate(invalid), false, JSON.stringify(invalid));
+      assert.throws(() => validateProposalRequest(invalid), invalid.key === '' ? InvalidKeyError : ValidationFailureError);
+    }
+  });
+}
+
+test('relative documentation links resolve to existing paths and headings', () => {
+  const files = [
+    'README.md', 'docs/tool-reference.md', 'docs/concepts.md', 'docs/architecture.md',
+    'docs/quickstart.md', '.github/skills/lucy-memory-first/SKILL.md',
+  ];
+  for (const file of files) {
+    const source = pathToFileURL(resolve(root, file));
+    const markdown = readFileSync(source, 'utf8').replace(/```[\s\S]*?```/g, '');
+    for (const [, href] of markdown.matchAll(/\[[^\]]*\]\(([^)\s]+)/g)) {
+      const target = new URL(href, source);
+      if (target.protocol !== 'file:') continue;
+      assert.ok(existsSync(target), `${file}: missing target ${href}`);
+      if (!target.hash) continue;
+      const headings = [...readFileSync(target, 'utf8').matchAll(/^#{1,6} +(.+)$/gm)];
+      const anchors = headings.map(([, title]) => title.trim().toLowerCase().replace(/[^\w -]/g, '').replaceAll(' ', '-'));
+      assert.ok(anchors.includes(decodeURIComponent(target.hash.slice(1))), `${file}: missing heading ${href}`);
+    }
+  }
 });
