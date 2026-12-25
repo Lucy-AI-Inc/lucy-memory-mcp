@@ -65,21 +65,37 @@ const describeTool = (description) => MEMORY_FIRST_CUE ? `${description} ${MEMOR
 export const LUCY_MEMORY_TOOLS = Object.freeze([
   Object.freeze({
     name: 'memory_recall',
-    description: describeTool('Recall active approved Lucy memory only. Use for durable preferences, identity, project decisions, or explicit remember/recall. Do not use for arithmetic, weather, news, or one-shot drafting.'),
+    description: describeTool(
+      'Recall active approved Lucy memory only. Use for durable preferences, identity, standing rules, project decisions, or explicit remember/recall requests. '
+      + 'Do not use for arithmetic, weather, news, one-shot drafting, or pending proposal status (use memory_proposal_status). '
+      + 'This read-only lookup requires a query and a structured scope. Set include_identity: true to request governed memory_id and version (for example, when targeting a governed memory for forget or revoke). Set include_scores: true for ranking scores. '
+      + 'Pending proposals are never returned. An empty results array does not disclose whether non-visible records exist.',
+    ),
     annotations: Object.freeze({ readOnlyHint: true, destructiveHint: false, idempotentHint: false, openWorldHint: true }),
     inputSchema: MCP_SCHEMAS.recallInput,
     outputSchema: MCP_SCHEMAS.canonicalRecallOutput,
   }),
   Object.freeze({
     name: 'memory_propose',
-    description: describeTool('Propose to create, replace, forget or revoke a Lucy memory. Like writes, forget and revoke auto-apply only if the user enabled auto memory; otherwise they await approval. Target legacy memories with record_id from memory_recall and supply a non-empty key even for keyless records. Do not send secrets.'),
+    description: describeTool(
+      'Propose to create, replace, forget, or revoke a Lucy memory. Changes auto-apply only if the user enabled auto memory; otherwise they await approval. '
+      + 'Do not use to read active memories (use memory_recall) or check proposal status (use memory_proposal_status). Never send secrets. '
+      + 'For forget or revoke, target legacy memories with record_id from memory_recall and supply a non-empty key even for keyless records. '
+      + 'Supply a fresh UUID idempotency_key; reuse it only for an identical retry. Check the returned status and id. If pending, verify approval via memory_proposal_status before claiming the change took effect.',
+    ),
     annotations: Object.freeze({ readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true }),
     inputSchema: MCP_SCHEMAS.proposalInput,
     outputSchema: MCP_SCHEMAS.proposalOutput,
   }),
   Object.freeze({
     name: 'memory_proposal_status',
-    description: describeTool('Read whether a Lucy proposal is pending, approved, rejected, expired, or superseded. Pending memory is not recallable.'),
+    description: describeTool(
+      'Check the approval status of a single Lucy memory proposal. When memory_propose returns pending, pass its id as proposal_id to verify whether Lucy approved and applied the change. '
+      + 'Do not use to search, list, or read active memories (use memory_recall) or to create, modify, or resubmit proposals (use memory_propose). '
+      + 'This read-only lookup makes no state changes. Bound polling attempts and use backoff because each check counts as a read request. Stop when status is no longer pending. '
+      + 'Pending memory is not recallable. Treat a change or removal as applied only when status is approved and result contains memory_id, memory_version, and receipt_id. '
+      + 'Never infer approval, persistence, or removal from pending, rejected, expired, or superseded.',
+    ),
     annotations: Object.freeze({ readOnlyHint: true, destructiveHint: false, idempotentHint: false, openWorldHint: true }),
     inputSchema: MCP_SCHEMAS.proposalStatusInput,
     outputSchema: MCP_SCHEMAS.proposalOutput,

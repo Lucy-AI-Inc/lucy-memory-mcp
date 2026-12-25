@@ -2,32 +2,43 @@
   "$id": "https://schemas.trylucy.ai/agent-memory/v1/replace-proposal-request.schema.json",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
+  "description": "Propose new content for an existing governed memory without changing its key, kind, or scope.",
   "properties": {
     "content": {
+      "description": "Full replacement text, not a patch. Never include secrets.",
       "$ref": "https://schemas.trylucy.ai/agent-memory/v1/common.schema.json#/$defs/content"
     },
     "expected_version": {
+      "description": "Supply the current version of the target memory. A mismatch prevents replacement.",
+      "examples": [1],
       "$ref": "https://schemas.trylucy.ai/agent-memory/v1/common.schema.json#/$defs/expectedVersion"
     },
     "idempotency_key": {
+      "description": "Fresh UUID for this replacement. Reuse only for an identical retry.",
       "$ref": "https://schemas.trylucy.ai/agent-memory/v1/common.schema.json#/$defs/idempotencyKey"
     },
     "justification": {
+      "description": "Explain why the new content should supersede the existing version.",
       "$ref": "https://schemas.trylucy.ai/agent-memory/v1/common.schema.json#/$defs/justification"
     },
     "key": {
+      "description": "Keep the exact key of the memory being replaced.",
       "$ref": "https://schemas.trylucy.ai/agent-memory/v1/common.schema.json#/$defs/key"
     },
     "memory_id": {
+      "description": "Governed identifier of the memory to replace. Never substitute a record_id or proposal_id.",
       "$ref": "https://schemas.trylucy.ai/agent-memory/v1/common.schema.json#/$defs/memoryId"
     },
     "operation": {
+      "description": "Use replace to propose a new version of an existing memory.",
       "const": "replace"
     },
     "scope": {
+      "description": "Keep the exact scope of the memory being replaced, including any project id.",
       "$ref": "https://schemas.trylucy.ai/agent-memory/v1/common.schema.json#/$defs/scope"
     },
     "source_ref": {
+      "description": "Optional reference to the source of the replacement.",
       "$ref": "https://schemas.trylucy.ai/agent-memory/v1/common.schema.json#/$defs/sourceRef"
     }
   },

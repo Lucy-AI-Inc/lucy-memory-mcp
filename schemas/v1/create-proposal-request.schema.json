@@ -2,29 +2,39 @@
   "$id": "https://schemas.trylucy.ai/agent-memory/v1/create-proposal-request.schema.json",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
+  "description": "Propose a new Lucy memory. Use replace instead to update an existing governed memory.",
   "properties": {
     "content": {
+      "description": "Text to remember if approved. Never include secrets.",
       "$ref": "https://schemas.trylucy.ai/agent-memory/v1/common.schema.json#/$defs/content"
     },
     "idempotency_key": {
+      "description": "Fresh UUID for this creation. Reuse only for an identical retry.",
       "$ref": "https://schemas.trylucy.ai/agent-memory/v1/common.schema.json#/$defs/idempotencyKey"
     },
     "justification": {
+      "description": "Explain why this information should be remembered.",
+      "examples": ["The user asked to remember this indentation preference."],
       "$ref": "https://schemas.trylucy.ai/agent-memory/v1/common.schema.json#/$defs/justification"
     },
     "key": {
+      "description": "Choose a stable key for recalling the new memory in this scope.",
       "$ref": "https://schemas.trylucy.ai/agent-memory/v1/common.schema.json#/$defs/key"
     },
     "kind": {
+      "description": "Classify the new memory as a fact, preference, decision, rule, or context.",
       "$ref": "https://schemas.trylucy.ai/agent-memory/v1/common.schema.json#/$defs/memoryKind"
     },
     "operation": {
+      "description": "Use create to propose a new memory.",
       "const": "create"
     },
     "scope": {
+      "description": "Choose the user, workspace, or project scope where the new memory belongs.",
       "$ref": "https://schemas.trylucy.ai/agent-memory/v1/common.schema.json#/$defs/scope"
     },
     "source_ref": {
+      "description": "Optional reference to the source of the new memory.",
       "$ref": "https://schemas.trylucy.ai/agent-memory/v1/common.schema.json#/$defs/sourceRef"
     }
   },

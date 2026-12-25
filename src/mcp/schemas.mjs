@@ -49,19 +49,22 @@ function collectReferences(value, currentName, found) {
   }
 }
 function definitionsFor(rootNames) {
-  const names = new Set(rootNames);
+  const names = new Set();
   for (const name of rootNames) collectReferences(documents.get(name), name, names);
   return Object.fromEntries([...names].sort().map((name) => [name, transform(documents.get(name), name)]));
 }
 function bundled(name) {
-  const definitions = definitionsFor([name]);
-  return { ...structuredClone(definitions[name]), $defs: definitions };
+  return { ...transform(documents.get(name), name), $defs: definitionsFor([name]) };
 }
 function publishScope(value) {
   if (Array.isArray(value)) return value.map(publishScope);
   if (!value || typeof value !== 'object') return value;
   if (value.$ref === '#/$defs/common/$defs/scope') {
-    return structuredClone(documents.get('common').$defs.scope);
+    const scope = structuredClone(documents.get('common').$defs.scope);
+    for (const key of ['description', 'examples', 'title']) {
+      if (Object.hasOwn(value, key)) scope[key] = value[key];
+    }
+    return scope;
   }
   return Object.fromEntries(Object.entries(value).map(([key, child]) => [key, publishScope(child)]));
 }
@@ -74,26 +77,34 @@ function deepFreeze(value) {
 }
 
 const proposalNames = ['create-proposal-request', 'replace-proposal-request', 'forget-revoke-proposal-request'];
-const proposalDefinitions = definitionsFor(proposalNames);
 const proposalBranch = (name) => {
-  const schema = structuredClone(proposalDefinitions[name]);
+  const schema = transform(documents.get(name), name);
   delete schema.$defs;
   return schema;
 };
-const statusDefinitions = definitionsFor(['common']);
 export const MCP_SCHEMAS = deepFreeze({
   recallInput: publishScope(bundled('recall-request')),
   proposalInput: publishScope({
+    title: 'Lucy memory proposal request',
+    description: 'Choose one operation to propose creating, replacing, forgetting, or revoking a memory. Supply only the fields for that operation.',
     type: 'object',
     oneOf: proposalNames.map(proposalBranch),
-    $defs: proposalDefinitions,
+    $defs: definitionsFor(proposalNames),
   }),
   proposalStatusInput: {
+    title: 'Lucy memory proposal status request',
+    description: 'Look up one proposal by the id returned by memory_propose to verify approval and application.',
     type: 'object',
     additionalProperties: false,
     required: ['proposal_id'],
-    properties: { proposal_id: { $ref: '#/$defs/common/$defs/proposalId' } },
-    $defs: statusDefinitions,
+    properties: {
+      proposal_id: {
+        $ref: '#/$defs/common/$defs/proposalId',
+        description: 'Pass the proposal id from memory_propose, not a memory_id or record_id.',
+        examples: ['proposal_456'],
+      },
+    },
+    $defs: { common: transform(documents.get('common'), 'common') },
   },
   recallOutput: bundled('recall-response'),
   canonicalRecallOutput: CANONICAL_RECALL_OUTPUT,

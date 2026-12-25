@@ -2,58 +2,77 @@
   "$id": "https://schemas.trylucy.ai/agent-memory/canonical-recall/response.schema.json",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Canonical recall response",
+  "description": "Active, approved Lucy memories visible in the requested scope at the time of recall. Pending proposals are excluded.",
   "type": "object",
   "additionalProperties": false,
   "required": ["schema_version", "request_id", "as_of", "consistency", "scope", "results", "notices"],
   "properties": {
-    "schema_version": { "const": "canonical-recall-1" },
-    "request_id": { "type": "string", "pattern": "^req_[A-Za-z0-9_-]+$", "maxLength": 256 },
-    "as_of": { "$ref": "#/$defs/timestamp" },
-    "consistency": { "const": "canonical_active" },
-    "scope": { "$ref": "#/$defs/scope" },
-    "results": { "type": "array", "maxItems": 20, "items": { "$ref": "#/$defs/result" } },
-    "notices": { "type": "array", "maxItems": 0 }
+    "schema_version": { "const": "canonical-recall-1", "description": "Version of the canonical recall response schema." },
+    "request_id": { "type": "string", "pattern": "^req_[A-Za-z0-9_-]+$", "maxLength": 256, "description": "Identifier for this recall request.", "examples": ["req_abc"] },
+    "as_of": { "$ref": "#/$defs/timestamp", "description": "Time at which Lucy evaluated the recall request." },
+    "consistency": { "const": "canonical_active", "description": "Only active canonical records are included." },
+    "scope": { "$ref": "#/$defs/scope", "description": "Memory scope searched for this request." },
+    "results": { "type": "array", "maxItems": 20, "items": { "$ref": "#/$defs/result" }, "description": "Visible matches. An empty array is a successful response and does not disclose whether non-visible records exist." },
+    "notices": { "type": "array", "maxItems": 0, "description": "Recall notices. Always empty in this schema version." }
   },
   "$defs": {
-    "timestamp": { "type": "string", "format": "date-time" },
+    "timestamp": { "type": "string", "format": "date-time", "description": "Date and time including the time zone.", "examples": ["2026-08-24T12:06:00Z"] },
     "scope": {
+      "description": "User, workspace, or project scope of the recalled memory.",
       "oneOf": [
-        { "type": "object", "additionalProperties": false, "required": ["kind"], "properties": { "kind": { "const": "user" } } },
-        { "type": "object", "additionalProperties": false, "required": ["kind"], "properties": { "kind": { "const": "workspace" } } },
-        { "type": "object", "additionalProperties": false, "required": ["kind", "id"], "properties": { "kind": { "const": "project" }, "id": { "type": "string", "pattern": "^project_[A-Za-z0-9_-]+$", "minLength": 1, "maxLength": 128 } } }
+        {
+          "description": "Memory for the current user.",
+          "type": "object", "additionalProperties": false, "required": ["kind"],
+          "properties": { "kind": { "const": "user", "description": "Identifies user scope." } }
+        },
+        {
+          "description": "Memory for the current workspace.",
+          "type": "object", "additionalProperties": false, "required": ["kind"],
+          "properties": { "kind": { "const": "workspace", "description": "Identifies workspace scope." } }
+        },
+        {
+          "description": "Memory for one project.",
+          "type": "object", "additionalProperties": false, "required": ["kind", "id"],
+          "properties": {
+            "kind": { "const": "project", "description": "Identifies project scope." },
+            "id": { "type": "string", "pattern": "^project_[A-Za-z0-9_-]+$", "minLength": 1, "maxLength": 128, "description": "Identifier of the selected project.", "examples": ["project_abc"] }
+          }
+        }
       ]
     },
     "provenance": {
+      "description": "Source record and write details for a recalled memory.",
       "type": "object",
       "additionalProperties": false,
       "required": ["type", "record_id", "proposal_id", "canonical_payload_hash", "written_at"],
       "properties": {
-        "type": { "const": "lucy_canonical" },
-        "record_id": { "type": "string", "minLength": 1, "maxLength": 256 },
-        "proposal_id": { "type": ["string", "null"], "minLength": 1, "maxLength": 256 },
-        "canonical_payload_hash": { "type": ["string", "null"], "pattern": "^[a-fA-F0-9]{64}$" },
-        "written_at": { "$ref": "#/$defs/timestamp" }
+        "type": { "const": "lucy_canonical", "description": "Identifies Lucy's canonical record as the source." },
+        "record_id": { "type": "string", "minLength": 1, "maxLength": 256, "description": "Identifier of the source record." },
+        "proposal_id": { "type": ["string", "null"], "minLength": 1, "maxLength": 256, "description": "Associated proposal identifier, or null if unavailable.", "examples": ["proposal_456"] },
+        "canonical_payload_hash": { "type": ["string", "null"], "pattern": "^[a-fA-F0-9]{64}$", "description": "Hexadecimal hash of the canonical payload, or null if unavailable." },
+        "written_at": { "$ref": "#/$defs/timestamp", "description": "When Lucy wrote the source record, not when it was recalled." }
       }
     },
     "result": {
+      "description": "One active, approved memory matching the recall request.",
       "type": "object",
       "additionalProperties": false,
       "required": ["record_id", "key", "kind", "scope", "content", "status", "persisted", "approval_status", "version", "provenance"],
       "if": { "properties": { "version": { "type": "null" } }, "required": ["version"] },
       "then": { "not": { "properties": { "memory_id": true }, "required": ["memory_id"] } },
       "properties": {
-        "record_id": { "type": "string", "minLength": 1, "maxLength": 256 },
-        "memory_id": { "type": "string", "pattern": "^mem_[A-Za-z0-9_-]+(?![\\s\\S])" },
-        "key": { "type": ["string", "null"], "minLength": 1, "maxLength": 128, "pattern": "^[a-z](?:[a-z0-9]|[._-](?=[a-z0-9])){0,127}$" },
-        "kind": { "type": "string", "minLength": 1, "maxLength": 128 },
-        "scope": { "$ref": "#/$defs/scope" },
-        "content": { "type": "string", "minLength": 1, "maxLength": 8192 },
-        "score": { "type": "number", "minimum": 0 },
-        "status": { "const": "active" },
-        "persisted": { "const": true },
-        "approval_status": { "enum": ["user_approved", "approved", "replayed", "controller_approved"] },
-        "version": { "type": ["integer", "null"], "minimum": 1, "maximum": 9007199254740991 },
-        "provenance": { "$ref": "#/$defs/provenance" }
+        "record_id": { "type": "string", "minLength": 1, "maxLength": 256, "description": "Record identifier. Use for legacy forget or revoke requests, never as memory_id.", "examples": ["record_123"] },
+        "memory_id": { "type": "string", "pattern": "^mem_[A-Za-z0-9_-]+(?![\\s\\S])", "description": "Governed memory identifier returned when include_identity is true. Useful for targeting a governed record for forget or revoke; legacy records omit this field.", "examples": ["mem_123"] },
+        "key": { "type": ["string", "null"], "minLength": 1, "maxLength": 128, "pattern": "^[a-z](?:[a-z0-9]|[._-](?=[a-z0-9])){0,127}$", "description": "Exact key within the scope, or null for a keyless record.", "examples": ["style.indentation"] },
+        "kind": { "type": "string", "minLength": 1, "maxLength": 128, "description": "Category of the recalled memory.", "examples": ["preference"] },
+        "scope": { "$ref": "#/$defs/scope", "description": "Scope to preserve when targeting this memory in a proposal." },
+        "content": { "type": "string", "minLength": 1, "maxLength": 8192, "description": "Approved memory text matching the query." },
+        "score": { "type": "number", "minimum": 0, "description": "Ranking score returned only with include_scores: true, rounded to four decimal places or zero for unranked matches." },
+        "status": { "const": "active", "description": "Confirms that this memory was active at recall time." },
+        "persisted": { "const": true, "description": "Confirms that Lucy stored this memory." },
+        "approval_status": { "enum": ["user_approved", "approved", "replayed", "controller_approved"], "description": "Approval state of the stored record, distinct from proposal status." },
+        "version": { "type": ["integer", "null"], "minimum": 1, "maximum": 9007199254740991, "description": "Current governed memory version, or null when unavailable. A null version has no memory_id." },
+        "provenance": { "$ref": "#/$defs/provenance", "description": "Origin of this record, including its write time and any associated proposal." }
       }
     }
   }
