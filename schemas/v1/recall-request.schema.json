@@ -2,10 +2,11 @@
   "$id": "https://schemas.trylucy.ai/agent-memory/v1/recall-request.schema.json",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
+  "description": "Search one scope for visible, active, approved Lucy memories. Pending proposals are never returned.",
   "properties": {
     "include_identity": {
       "default": false,
-      "description": "Add memory_id alongside version for governed Agent Memory results in either projection. Ordinary canonical results keep version: null and omit memory_id.",
+      "description": "Request memory_id and version for governed memories, for example to inspect governed identity or target a governed record for forget or revoke. Legacy records may have a null version and no memory_id.",
       "type": "boolean"
     },
     "include_scores": {
@@ -14,6 +15,8 @@
       "type": "boolean"
     },
     "keys": {
+      "description": "Restrict matches to these exact memory keys. Prefixes and wildcards are not supported.",
+      "examples": [["style.indentation"]],
       "items": {
         "$ref": "https://schemas.trylucy.ai/agent-memory/v1/common.schema.json#/$defs/key"
       },
@@ -23,6 +26,8 @@
       "uniqueItems": true
     },
     "kinds": {
+      "description": "Restrict matches to the listed memory categories.",
+      "examples": [["preference", "decision"]],
       "items": {
         "$ref": "https://schemas.trylucy.ai/agent-memory/v1/common.schema.json#/$defs/memoryKind"
       },
@@ -33,17 +38,21 @@
     },
     "limit": {
       "default": 3,
-      "description": "Trailing results are omitted if the response would exceed 65536 bytes.",
+      "description": "Maximum number of matches to return. Trailing results are omitted if the response would exceed 65536 bytes.",
       "maximum": 20,
       "minimum": 1,
       "type": "integer"
     },
     "query": {
+      "description": "Describe the topic to recall, even when filtering by exact keys.",
+      "examples": ["Preferred indentation"],
       "maxLength": 1024,
       "minLength": 1,
       "type": "string"
     },
     "scope": {
+      "description": "Search only this user, workspace, or project scope. Supply an id only for a project.",
+      "examples": [{ "kind": "user" }, { "kind": "workspace" }, { "kind": "project", "id": "project_abc" }],
       "$ref": "https://schemas.trylucy.ai/agent-memory/v1/common.schema.json#/$defs/scope"
     }
   },

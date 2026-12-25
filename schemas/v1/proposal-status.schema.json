@@ -2,6 +2,7 @@
   "$id": "https://schemas.trylucy.ai/agent-memory/v1/proposal-status.schema.json",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
+  "description": "Current state of one Lucy memory proposal. Only an approved proposal includes a result confirming the applied change or removal.",
   "allOf": [
     {
       "if": {
@@ -141,9 +142,11 @@
   ],
   "properties": {
     "created_at": {
+      "description": "When Lucy created the proposal.",
       "$ref": "https://schemas.trylucy.ai/agent-memory/v1/common.schema.json#/$defs/timestamp"
     },
     "decided_at": {
+      "description": "When the proposal left pending status, or null while it awaits a decision.",
       "oneOf": [
         {
           "$ref": "https://schemas.trylucy.ai/agent-memory/v1/common.schema.json#/$defs/timestamp"
@@ -154,12 +157,16 @@
       ]
     },
     "expires_at": {
+      "description": "When the proposal expires if it is still pending.",
       "$ref": "https://schemas.trylucy.ai/agent-memory/v1/common.schema.json#/$defs/timestamp"
     },
     "id": {
+      "description": "Proposal identifier. Pass this value as proposal_id to memory_proposal_status.",
+      "examples": ["proposal_456"],
       "$ref": "https://schemas.trylucy.ai/agent-memory/v1/common.schema.json#/$defs/proposalId"
     },
     "operation": {
+      "description": "Memory operation requested by this proposal, not proof that it took effect.",
       "enum": [
         "create",
         "replace",
@@ -168,25 +175,32 @@
       ]
     },
     "proposal_version": {
+      "description": "Version of the proposal itself, distinct from the target memory version.",
       "const": 1
     },
     "relations": {
+      "description": "Proposal relationships. Always empty in this schema version.",
       "items": false,
       "maxItems": 0,
       "type": "array"
     },
     "requested": {
+      "description": "Identifies the proposed memory or the existing memory targeted by the request.",
       "oneOf": [
         {
           "additionalProperties": false,
+          "description": "Key, category, and scope proposed for a new memory.",
           "properties": {
             "key": {
+              "description": "Proposed key for the new memory.",
               "$ref": "https://schemas.trylucy.ai/agent-memory/v1/common.schema.json#/$defs/key"
             },
             "kind": {
+              "description": "Proposed category of the new memory.",
               "$ref": "https://schemas.trylucy.ai/agent-memory/v1/common.schema.json#/$defs/memoryKind"
             },
             "scope": {
+              "description": "Scope in which the new memory would be created.",
               "$ref": "https://schemas.trylucy.ai/agent-memory/v1/common.schema.json#/$defs/scope"
             }
           },
@@ -199,20 +213,26 @@
         },
         {
           "additionalProperties": false,
+          "description": "Existing memory targeted for replacement, forgetting, or revocation.",
           "properties": {
             "expected_version": {
+              "description": "Version targeted before the proposed change. Lucy resolves this version for forget and revoke.",
               "$ref": "https://schemas.trylucy.ai/agent-memory/v1/common.schema.json#/$defs/version"
             },
             "key": {
+              "description": "Key used to identify the target within its scope.",
               "$ref": "https://schemas.trylucy.ai/agent-memory/v1/common.schema.json#/$defs/key"
             },
             "kind": {
+              "description": "Category of the targeted memory.",
               "$ref": "https://schemas.trylucy.ai/agent-memory/v1/common.schema.json#/$defs/memoryKind"
             },
             "memory_id": {
+              "description": "Governed identifier of the targeted memory.",
               "$ref": "https://schemas.trylucy.ai/agent-memory/v1/common.schema.json#/$defs/memoryId"
             },
             "scope": {
+              "description": "Scope of the targeted memory.",
               "$ref": "https://schemas.trylucy.ai/agent-memory/v1/common.schema.json#/$defs/scope"
             }
           },
@@ -228,17 +248,22 @@
       ]
     },
     "result": {
+      "description": "Applied change and receipt when approved; null for every other status.",
       "oneOf": [
         {
           "additionalProperties": false,
+          "description": "Identifies the memory version produced by the approved operation.",
           "properties": {
             "memory_id": {
+              "description": "Governed identifier of the memory that changed.",
               "$ref": "https://schemas.trylucy.ai/agent-memory/v1/common.schema.json#/$defs/memoryId"
             },
             "memory_version": {
+              "description": "Version after application: 1 for creation or the successor of requested.expected_version.",
               "$ref": "https://schemas.trylucy.ai/agent-memory/v1/common.schema.json#/$defs/version"
             },
             "receipt_id": {
+              "description": "Receipt identifier for this applied operation.",
               "$ref": "https://schemas.trylucy.ai/agent-memory/v1/common.schema.json#/$defs/receiptId"
             }
           },
@@ -255,9 +280,11 @@
       ]
     },
     "schema_version": {
+      "description": "Version of the proposal status response schema.",
       "$ref": "https://schemas.trylucy.ai/agent-memory/v1/common.schema.json#/$defs/schemaVersion"
     },
     "status": {
+      "description": "Poll only while pending. Only approved confirms application; rejected, expired, and superseded do not.",
       "$ref": "https://schemas.trylucy.ai/agent-memory/v1/common.schema.json#/$defs/proposalLifecycle"
     }
   },

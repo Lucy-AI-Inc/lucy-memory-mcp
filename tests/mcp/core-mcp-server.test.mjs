@@ -408,7 +408,9 @@ test('generic MCP client completes handshake, tools/list, and all three calls th
   assert.equal(recallTool.inputSchema.required.includes('include_scores'), false);
   assert.equal(recallTool.outputSchema.properties.results.maxItems, 20);
   const result = recallTool.outputSchema.$defs.result;
-  assert.deepEqual(result.properties.score, { type: 'number', minimum: 0 });
+  assert.equal(result.properties.score.type, 'number');
+  assert.equal(result.properties.score.minimum, 0);
+  assert.match(result.properties.score.description, /include_scores/);
   assert.equal(result.required.includes('score'), false);
   const governedKinds = ['fact', 'preference', 'decision', 'rule', 'context'];
   assert.equal(recallTool.inputSchema.properties.kinds.maxItems, governedKinds.length);
@@ -746,6 +748,47 @@ test('memory_recall forwards the score opt-in and returns ranked and unranked sc
   assert.equal(errorPayload(unexpected).code, 'malformed_response');
 });
 
+test('Lucy tool descriptions explain when to use each tool and how to interpret its outcome', () => {
+  const [recall, propose, status] = LUCY_MEMORY_TOOLS.map((tool) => tool.description);
+  assert.match(recall, /active approved.*standing rules/i);
+  assert.match(recall, /do not use.*one-shot drafting.*memory_proposal_status/i);
+  assert.match(recall, /read-only.*query.*scope.*include_identity.*forget or revoke.*include_scores/i);
+  assert.match(recall, /empty results.*does not disclose/i);
+
+  assert.match(propose, /create.*replace.*forget.*revoke.*auto memory.*approval/i);
+  assert.match(propose, /do not use.*memory_recall.*memory_proposal_status/i);
+  assert.match(propose, /fresh UUID idempotency_key.*identical retry/i);
+  assert.match(propose, /status and id.*pending.*memory_proposal_status/i);
+
+  assert.match(status, /approval status.*memory_propose.*pending.*id as proposal_id/i);
+  assert.match(status, /do not use.*memory_recall.*resubmit.*memory_propose/i);
+  assert.match(status, /read-only.*bound.*polling.*backoff.*read request.*stop.*no longer pending/i);
+  assert.match(status, /only when status is approved.*result.*memory_id.*memory_version.*receipt_id/i);
+  assert.match(status, /never infer approval, persistence, or removal from pending, rejected, expired, or superseded/i);
+});
+
+test('Lucy tool schemas describe each request, response, and nested field', () => {
+  const { recallInput, proposalInput, canonicalRecallOutput, proposalOutput } = MCP_SCHEMAS;
+  const { requested, result } = proposalOutput.properties;
+  for (const schema of [
+    ...LUCY_MEMORY_TOOLS.flatMap(({ inputSchema, outputSchema }) => [inputSchema, outputSchema]),
+    ...proposalInput.oneOf,
+    ...Object.values(recallInput.$defs.common.$defs),
+    ...recallInput.properties.scope.oneOf,
+    ...Object.values(canonicalRecallOutput.$defs),
+    ...canonicalRecallOutput.$defs.scope.oneOf,
+    ...requested.oneOf,
+    result.oneOf.find(({ type }) => type === 'object'),
+  ]) {
+    assert.match(schema.description, /\S/, schema.title);
+    for (const [name, field] of Object.entries(schema.properties ?? {})) {
+      assert.match(field.description, /\S/, name);
+    }
+  }
+  assert.match(recallInput.properties.scope.description, /search/i);
+  assert.deepEqual(recallInput.properties.scope.examples[0], USER);
+});
+
 test('MCP recall schema accepts include_identity only as an optional boolean', () => {
   const ajv = new Ajv2020({ strict: true });
   addFormats(ajv);
@@ -756,6 +799,10 @@ test('MCP recall schema accepts include_identity only as an optional boolean', (
   for (const include_identity of ['true', 1, null, [], {}]) {
     assert.equal(validate({ ...recallRequest(), include_identity }), false);
   }
+});
+
+test('tools/list fits within the 64 KiB stdio line limit', () => {
+  assert.ok(Buffer.byteLength(JSON.stringify({ tools: LUCY_MEMORY_TOOLS }), 'utf8') < 65_536);
 });
 
 test('MCP schemas preserve frozen inputs and advertise the strict canonical recall output', () => {
@@ -769,6 +816,11 @@ test('MCP schemas preserve frozen inputs and advertise the strict canonical reca
   const ajv = new Ajv2020({ strict: true, allErrors: true });
   addFormats(ajv);
   for (const [name, schema] of Object.entries(MCP_SCHEMAS)) assert.doesNotThrow(() => ajv.compile(schema), name);
+  const validateStatus = ajv.compile(MCP_SCHEMAS.proposalStatusInput);
+  assert.equal(validateStatus({ proposal_id: 'proposal_456' }), true);
+  assert.equal(validateStatus({ proposal_id: 'proposal_456', scope: USER }), false);
+  assert.equal(validateStatus({ proposal_id: 'mem_123' }), false);
+  assert.equal(validateStatus({}), false);
   const recallFixture = recallResponse();
   const proposalFixture = JSON.parse(readFileSync(new URL('../../fixtures/v1/positive/proposal-pending.json', import.meta.url), 'utf8'));
   assert.equal(ajv.compile(MCP_SCHEMAS.canonicalRecallOutput)(recallFixture), true);

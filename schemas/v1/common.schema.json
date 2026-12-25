@@ -2,8 +2,10 @@
   "$defs": {
     "authority": {
       "additionalProperties": false,
+      "description": "Approval authority for a governed memory.",
       "properties": {
         "type": {
+          "description": "Indicates human approval.",
           "const": "human_approved"
         }
       },
@@ -13,33 +15,44 @@
       "type": "object"
     },
     "content": {
+      "description": "Durable memory text, without secrets.",
+      "examples": ["Use two spaces for indentation."],
       "maxLength": 2000,
       "minLength": 1,
       "type": "string"
     },
     "contractVersion": {
+      "description": "Version of the Lucy Memory contract.",
       "const": "2026-08-09"
     },
     "idempotencyKey": {
+      "description": "Fresh UUID for one proposal. Reuse it only for an identical retry.",
+      "examples": ["123e4567-e89b-42d3-a456-426614174001"],
       "format": "uuid",
       "type": "string"
     },
     "justification": {
+      "description": "Reason for the proposed change, including the user's intent or supporting evidence.",
       "maxLength": 500,
       "minLength": 1,
       "type": "string"
     },
     "key": {
+      "description": "Stable name within a scope. Start with a lowercase letter and use lowercase letters and digits with single dot, underscore, or hyphen separators.",
+      "examples": ["style.indentation"],
       "maxLength": 128,
       "minLength": 1,
       "pattern": "^[a-z](?:[a-z0-9]|[._-](?=[a-z0-9])){0,127}$",
       "type": "string"
     },
     "memoryId": {
+      "description": "Identifier of a governed memory across versions, distinct from a record or proposal ID.",
+      "examples": ["mem_123"],
       "pattern": "^mem_[A-Za-z0-9_-]+$",
       "type": "string"
     },
     "memoryKind": {
+      "description": "Category of information stored in a governed memory.",
       "enum": [
         "fact",
         "preference",
@@ -49,6 +62,7 @@
       ]
     },
     "memoryLifecycle": {
+      "description": "State of a memory version. Only active versions are recallable.",
       "enum": [
         "active",
         "superseded",
@@ -57,10 +71,13 @@
       ]
     },
     "proposalId": {
+      "description": "Identifier of one proposal, returned as id by memory_propose.",
+      "examples": ["proposal_456"],
       "pattern": "^proposal_[A-Za-z0-9_-]+$",
       "type": "string"
     },
     "proposalLifecycle": {
+      "description": "Approval state of a proposal. Only approved confirms that the change took effect.",
       "enum": [
         "pending",
         "approved",
@@ -71,13 +88,16 @@
     },
     "provenance": {
       "additionalProperties": false,
+      "description": "Origin of a governed memory.",
       "properties": {
         "ref": {
+          "description": "Reference to the source record.",
           "maxLength": 256,
           "minLength": 1,
           "type": "string"
         },
         "type": {
+          "description": "Identifies the source as a governed record.",
           "const": "governed_record"
         }
       },
@@ -88,19 +108,25 @@
       "type": "object"
     },
     "receiptId": {
+      "description": "Identifier of the receipt for an applied memory change.",
+      "examples": ["rcpt_123_v1"],
       "pattern": "^rcpt_[A-Za-z0-9_-]+$",
       "type": "string"
     },
     "relation": {
       "additionalProperties": false,
+      "description": "Link to a memory version superseded by a newer version.",
       "properties": {
         "memory_id": {
+          "description": "Identifier of the superseded memory.",
           "$ref": "#/$defs/memoryId"
         },
         "memory_version": {
+          "description": "Version that was superseded.",
           "$ref": "#/$defs/version"
         },
         "type": {
+          "description": "Indicates that the newer version replaces the referenced version.",
           "const": "supersedes"
         }
       },
@@ -112,18 +138,24 @@
       "type": "object"
     },
     "requestId": {
+      "description": "Identifier for matching a Lucy response to its request.",
+      "examples": ["req_abc"],
       "pattern": "^req_[A-Za-z0-9_-]+$",
       "type": "string"
     },
     "schemaVersion": {
+      "description": "Version of the response schema, not the memory version.",
       "const": "1"
     },
     "scope": {
+      "description": "Select one memory scope: the current user, the current workspace, or a specific project.",
       "oneOf": [
         {
           "additionalProperties": false,
+          "description": "Memory for the current user.",
           "properties": {
             "kind": {
+              "description": "Select user scope without an id.",
               "const": "user"
             }
           },
@@ -134,8 +166,10 @@
         },
         {
           "additionalProperties": false,
+          "description": "Memory for the current workspace.",
           "properties": {
             "kind": {
+              "description": "Select workspace scope without an id.",
               "const": "workspace"
             }
           },
@@ -146,14 +180,18 @@
         },
         {
           "additionalProperties": false,
+          "description": "Memory for one project identified by id.",
           "properties": {
             "id": {
+              "description": "Identifier of the project whose memory to access.",
+              "examples": ["project_abc"],
               "maxLength": 128,
               "minLength": 1,
               "pattern": "^project_[A-Za-z0-9_-]+$",
               "type": "string"
             },
             "kind": {
+              "description": "Select project scope and supply its id.",
               "const": "project"
             }
           },
@@ -166,20 +204,26 @@
       ]
     },
     "sourceRef": {
+      "description": "Reference to the source of a proposed change.",
+      "examples": ["conversation:style-review"],
       "maxLength": 256,
       "minLength": 1,
       "type": "string"
     },
     "timestamp": {
+      "description": "Date and time of an event, including the time zone.",
+      "examples": ["2026-08-24T12:00:00Z"],
       "format": "date-time",
       "type": "string"
     },
     "expectedVersion": {
+      "description": "Current memory version the proposal expects to change, not the proposed next version.",
       "maximum": 9007199254740990,
       "minimum": 1,
       "type": "integer"
     },
     "version": {
+      "description": "Version number of a governed memory, starting at 1.",
       "maximum": 9007199254740991,
       "minimum": 1,
       "type": "integer"
@@ -187,5 +231,6 @@
   },
   "$id": "https://schemas.trylucy.ai/agent-memory/v1/common.schema.json",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "Shared identifiers, scopes, and field definitions for Lucy Memory requests and responses.",
   "title": "Lucy Agent Memory common definitions"
 }
