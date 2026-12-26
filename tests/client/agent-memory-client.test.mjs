@@ -298,6 +298,17 @@ for (const [name, validate, body] of [
     }
   });
 
+  test(`${name} recall rejects duplicate normalized terms`, async () => {
+    const request = { query: 'Profile', scope: body.scope, include_query_expansion: true };
+    const method = name === 'v1' ? 'recall' : 'recallCanonical';
+    for (const term of ['__proto__', 'constructor', 'profile']) {
+      const query_expansion = { original_query: request.query, normalized_terms: [term, term], match_mode: 'literal' };
+      const response = { ...body, query_expansion };
+      assert.throws(() => validate(response, request), MalformedResponseError, term);
+      await assert.rejects(makeClient(capture(response).transport)[method](requestJson(request)), MalformedResponseError, term);
+    }
+  });
+
   test(`${name} recall requires exactly the own enumerable query expansion fields`, () => {
     const request = { query: 'Profile', scope: body.scope, include_query_expansion: true };
     const expansion = { original_query: request.query, normalized_terms: ['profile'], match_mode: 'literal' };

@@ -179,6 +179,9 @@ export function validateRecallOptions(value, request) {
       || !fields.every((key) => isOwnEnumerable(expansion, key)) || expansion.original_query !== request.query) {
       throw new MalformedResponseError('Recall response requires query_expansion matching the original query.');
     }
+    if (new Set(expansion.normalized_terms).size !== expansion.normalized_terms.length) {
+      throw new MalformedResponseError('Recall response requires unique normalized_terms.');
+    }
   } else if ('query_expansion' in value) {
     throw new MalformedResponseError('Recall response includes unrequested query_expansion.');
   }
