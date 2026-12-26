@@ -224,13 +224,16 @@ test('recall DTO forwards explicit options and rejects invalid cursors, flags an
   assert.throws(() => toRecallRequestDto({ ...request, include_score: true }), ValidationFailureError);
 });
 
-test('recall rejects inherited request fields', () => {
+test('recall rejects inherited and non-enumerable request fields', () => {
   const fields = {
     query: 'Ada', scope: USER, keys: ['profile.name'], kinds: ['fact'], limit: 1, cursor: 'page_2',
     include_scores: true, include_identity: true, include_query_expansion: true,
   };
   for (const field of Object.keys(fields)) {
     const { [field]: value, ...request } = fields;
+    const hidden = Object.defineProperty({ ...request }, field, { value });
+    assert.throws(() => api.validateRecallRequest(hidden), ValidationFailureError, field);
+    assert.throws(() => toRecallRequestDto(hidden), ValidationFailureError, field);
     assert.throws(() => api.validateRecallRequest(Object.assign(Object.create({ [field]: value }), request)), ValidationFailureError);
     assert.equal(Object.hasOwn(Object.prototype, field), false);
     Object.defineProperty(Object.prototype, field, { value, configurable: true });
@@ -265,6 +268,8 @@ for (const [name, validate, body] of [
     assert.equal(validate(body, { ...request, cursor: page.next_cursor }), body);
     const inherited = Object.assign(Object.create({ next_cursor: 'page_2' }), body);
     assert.throws(() => validate(inherited, request), MalformedResponseError);
+    const hidden = Object.defineProperty({ ...body }, 'next_cursor', { value: page.next_cursor });
+    assert.throws(() => validate(hidden, request), MalformedResponseError);
     for (const next_cursor of [undefined, null, '', 'x'.repeat(257), 'page=2']) {
       assert.throws(() => validate({ ...body, next_cursor }, request), MalformedResponseError);
     }
@@ -277,17 +282,35 @@ for (const [name, validate, body] of [
     const response = { ...body, query_expansion };
     assert.equal(validate(response, optedIn), response);
     const inherited = Object.assign(Object.create({ include_query_expansion: true }), request);
-    for (const options of [undefined, request, { ...request, include_query_expansion: false }, inherited]) {
+    const hidden = Object.defineProperty({ ...request }, 'include_query_expansion', { value: true });
+    for (const options of [undefined, request, { ...request, include_query_expansion: false }, inherited, hidden]) {
       assert.throws(() => validate(response, options), MalformedResponseError);
     }
     assert.equal(validate(body, { ...request, include_query_expansion: false }), body);
     assert.throws(() => validate(body, optedIn), MalformedResponseError);
     assert.throws(() => validate(response, { ...optedIn, query: 'profile' }), MalformedResponseError);
     const inheritedResponse = Object.assign(Object.create({ query_expansion }), body);
+    const hiddenResponse = Object.defineProperty({ ...body }, 'query_expansion', { value: query_expansion });
     for (const options of [request, optedIn]) {
       assert.throws(() => validate(inheritedResponse, options), MalformedResponseError);
+      assert.throws(() => validate(hiddenResponse, options), MalformedResponseError);
       assert.throws(() => validate({ ...body, query_expansion: undefined }, options), MalformedResponseError);
     }
+  });
+
+  test(`${name} recall requires exactly the own enumerable query expansion fields`, () => {
+    const request = { query: 'Profile', scope: body.scope, include_query_expansion: true };
+    const expansion = { original_query: request.query, normalized_terms: ['profile'], match_mode: 'literal' };
+    for (const field of Object.keys(expansion)) {
+      const { [field]: value, ...rest } = expansion;
+      const inherited = Object.assign(Object.create({ [field]: value }), rest);
+      const hidden = Object.defineProperty(rest, field, { value });
+      for (const query_expansion of [inherited, hidden]) {
+        assert.throws(() => validate({ ...body, query_expansion }, request), MalformedResponseError, field);
+      }
+    }
+    Object.defineProperty(expansion, 'extra', { value: true });
+    assert.throws(() => validate({ ...body, query_expansion: expansion }, request), MalformedResponseError);
   });
 
   test(`${name} recall requires scores on every result only when requested`, () => {

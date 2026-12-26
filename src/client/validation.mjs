@@ -18,6 +18,7 @@ const RECORD_ID = new RegExp(`^${NON_WS.source}+$`);
 const PROPOSAL = /^proposal_[A-Za-z0-9_-]+$/;
 const IDEMPOTENCY = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const AUTHORITY = new Set(['tenant', 'tenantid', 'tenantauthority', 'account', 'accountid', 'accountauthority']);
+const isOwnEnumerable = (value, key) => Object.prototype.propertyIsEnumerable.call(value, key);
 
 function plain(value) {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return false;
@@ -84,7 +85,7 @@ export function validateRecallRequest(request) {
   const fields = new Set(['query', 'scope', 'keys', 'kinds', 'limit', 'cursor', 'include_scores', 'include_identity', 'include_query_expansion']);
   allowed(request, fields, 'recall request');
   for (const field of fields) {
-    if (field in request && !Object.hasOwn(request, field)) throw new ValidationFailureError(`${field} must not be inherited.`);
+    if (field in request && !isOwnEnumerable(request, field)) throw new ValidationFailureError(`${field} must be an own enumerable property.`);
   }
   bounded(request.query, 'query', { max: 1024 }); validateScope(request.scope);
   if (Object.hasOwn(request, 'keys')) unique(request.keys, 'keys', 20, validateKey);
@@ -168,11 +169,14 @@ export function toProposalStatusRequestDto(request) {
   return frozenRecord([['proposal_id', request.proposal_id]]);
 }
 export function validateRecallOptions(value, request) {
-  if ('next_cursor' in value && (!Object.hasOwn(value, 'next_cursor') || value.next_cursor === undefined)) {
-    throw new MalformedResponseError('Recall response requires an own, defined next_cursor when present.');
+  if ('next_cursor' in value && (!isOwnEnumerable(value, 'next_cursor') || value.next_cursor === undefined)) {
+    throw new MalformedResponseError('Recall response requires an own, enumerable, defined next_cursor when present.');
   }
-  if (request && Object.hasOwn(request, 'include_query_expansion') && request.include_query_expansion === true) {
-    if (!Object.hasOwn(value, 'query_expansion') || value.query_expansion?.original_query !== request.query) {
+  if (request && isOwnEnumerable(request, 'include_query_expansion') && request.include_query_expansion === true) {
+    const expansion = isOwnEnumerable(value, 'query_expansion') ? value.query_expansion : undefined;
+    const fields = ['original_query', 'normalized_terms', 'match_mode'];
+    if (!plain(expansion) || Reflect.ownKeys(expansion).length !== fields.length
+      || !fields.every((key) => isOwnEnumerable(expansion, key)) || expansion.original_query !== request.query) {
       throw new MalformedResponseError('Recall response requires query_expansion matching the original query.');
     }
   } else if ('query_expansion' in value) {
