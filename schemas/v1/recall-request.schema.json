@@ -4,9 +4,21 @@
   "additionalProperties": false,
   "description": "Search one scope for visible, active, approved Lucy memories. Pending proposals are never returned.",
   "properties": {
+    "cursor": {
+      "description": "Opaque continuation token. Keep query, scope, keys, kinds, include_scores, include_identity and the X-Lucy-Memory-Projection header unchanged.",
+      "maxLength": 256,
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9_-]+$",
+      "type": "string"
+    },
     "include_identity": {
       "default": false,
       "description": "Request memory_id and version for governed memories, for example to inspect governed identity or target a governed record for forget or revoke. Legacy records may have a null version and no memory_id.",
+      "type": "boolean"
+    },
+    "include_query_expansion": {
+      "default": false,
+      "description": "Include the original query, normalized terms and match mode.",
       "type": "boolean"
     },
     "include_scores": {

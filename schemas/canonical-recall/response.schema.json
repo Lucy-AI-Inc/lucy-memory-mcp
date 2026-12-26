@@ -13,6 +13,18 @@
     "consistency": { "const": "canonical_active", "description": "Only active canonical records are included." },
     "scope": { "$ref": "#/$defs/scope", "description": "Memory scope searched for this request." },
     "results": { "type": "array", "maxItems": 20, "items": { "$ref": "#/$defs/result" }, "description": "Visible matches. An empty array is a successful response and does not disclose whether non-visible records exist." },
+    "next_cursor": { "type": "string", "minLength": 1, "maxLength": 256, "pattern": "^[A-Za-z0-9_-]+$", "description": "Opaque continuation token. Keep query, scope, keys, kinds, include_scores, include_identity and the X-Lucy-Memory-Projection header unchanged." },
+    "query_expansion": {
+      "description": "Normalized query details returned when include_query_expansion is true.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["original_query", "normalized_terms", "match_mode"],
+      "properties": {
+        "original_query": { "type": "string", "maxLength": 1024, "description": "Original recall query string." },
+        "normalized_terms": { "type": "array", "items": { "type": "string" }, "maxItems": 64, "uniqueItems": true, "description": "Deduplicated normalized search terms derived from the query." },
+        "match_mode": { "type": "string", "enum": ["unfiltered", "literal", "ranked"], "description": "How Lucy matched the recall query: unfiltered, literal, or ranked." }
+      }
+    },
     "notices": { "type": "array", "maxItems": 0, "description": "Recall notices. Always empty in this schema version." }
   },
   "$defs": {

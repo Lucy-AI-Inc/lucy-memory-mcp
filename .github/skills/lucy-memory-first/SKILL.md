@@ -54,7 +54,7 @@ If an applicable recalled rule blocks or conditions the action, do not proceed: 
 }
 ```
 
-`query` and `scope` are required. `keys`, `kinds`, `limit`, `include_identity`, and `include_scores` are optional. Valid scopes are exactly `{ "kind": "user" }`, `{ "kind": "workspace" }`, and `{ "kind": "project", "id": "project_<id>" }`. Valid kinds are `fact`, `preference`, `decision`, `rule`, and `context`. `limit` is 1–20 (default 3); `keys` accepts at most 20 unique exact keys.
+`query` and `scope` are required. `keys`, `kinds`, `limit`, `cursor`, `include_identity`, `include_scores`, and `include_query_expansion` are optional. Valid scopes are exactly `{ "kind": "user" }`, `{ "kind": "workspace" }`, and `{ "kind": "project", "id": "project_<id>" }`. Valid kinds are `fact`, `preference`, `decision`, `rule`, and `context`. `limit` is 1–20 (default 3); `keys` accepts at most 20 unique exact keys.
 
 `keys` does exact matching only; it does not support prefixes or wildcards. Use conventions such as `rules.core.*` in key names, put the convention and topic in `query`, and pass only known full keys in `keys`.
 

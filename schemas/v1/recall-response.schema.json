@@ -9,6 +9,13 @@
     "consistency": {
       "const": "canonical_active"
     },
+    "next_cursor": {
+      "description": "Opaque continuation token. Keep query, scope, keys, kinds, include_scores, include_identity and the X-Lucy-Memory-Projection header unchanged.",
+      "maxLength": 256,
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9_-]+$",
+      "type": "string"
+    },
     "notices": {
       "items": {
         "maxLength": 500,
@@ -16,6 +23,41 @@
       },
       "maxItems": 20,
       "type": "array"
+    },
+    "query_expansion": {
+      "additionalProperties": false,
+      "description": "Normalized query details returned when include_query_expansion is true.",
+      "properties": {
+        "match_mode": {
+          "description": "How Lucy matched the recall query: unfiltered, literal, or ranked.",
+          "enum": [
+            "unfiltered",
+            "literal",
+            "ranked"
+          ],
+          "type": "string"
+        },
+        "normalized_terms": {
+          "description": "Deduplicated normalized search terms derived from the query.",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 64,
+          "type": "array",
+          "uniqueItems": true
+        },
+        "original_query": {
+          "description": "Original recall query string.",
+          "maxLength": 1024,
+          "type": "string"
+        }
+      },
+      "required": [
+        "original_query",
+        "normalized_terms",
+        "match_mode"
+      ],
+      "type": "object"
     },
     "request_id": {
       "$ref": "https://schemas.trylucy.ai/agent-memory/v1/common.schema.json#/$defs/requestId"

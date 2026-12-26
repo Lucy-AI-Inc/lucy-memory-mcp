@@ -50,8 +50,17 @@ export interface RecallRequest {
   keys?: string[];
   kinds?: MemoryKind[];
   limit?: number;
+  cursor?: string;
   include_scores?: boolean;
   include_identity?: boolean;
+  include_query_expansion?: boolean;
+}
+
+export type RecallMatchMode = 'unfiltered' | 'literal' | 'ranked';
+export interface RecallQueryExpansion {
+  original_query: string;
+  normalized_terms: string[];
+  match_mode: RecallMatchMode;
 }
 
 export interface RecallResponse {
@@ -62,6 +71,8 @@ export interface RecallResponse {
   scope: MemoryScope;
   results: ActiveMemory[];
   notices: string[];
+  next_cursor?: string;
+  query_expansion?: RecallQueryExpansion;
   /** Present when Lucy returns x-lucy-memory-operation-id; attached after AM-01 validation. */
   operation_id?: string;
 }
@@ -97,6 +108,8 @@ export interface CanonicalRecallResponse {
   scope: MemoryScope;
   results: CanonicalRecallResult[];
   notices: [];
+  next_cursor?: string;
+  query_expansion?: RecallQueryExpansion;
   operation_id?: string;
 }
 
