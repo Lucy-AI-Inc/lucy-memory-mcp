@@ -6,6 +6,8 @@ import {
   type CanonicalRecallResponse,
   type CanonicalRecallResult,
   type ForgetRevokeProposalRequest,
+  type RecallMatchMode,
+  type RecallQueryExpansion,
   type RecallRequest,
   type RecallResponse,
 } from '@trylucy/agent-memory';
@@ -40,13 +42,31 @@ const hostedClient = createHostedAgentMemoryClient({
 });
 const recall: RecallRequest = { query: 'name', scope: { kind: 'user' } };
 const scored: RecallRequest = { ...recall, limit: 20, include_scores: true, include_identity: true };
+const page: RecallRequest = { ...scored, cursor: 'page-2_A', include_query_expansion: true };
+// @ts-expect-error cursor must be a string
+const invalidCursor: RecallRequest = { ...recall, cursor: 2 };
+// @ts-expect-error include_query_expansion must be boolean
+const invalidExpansion: RecallRequest = { ...recall, include_query_expansion: 'true' };
+// @ts-expect-error match modes are limited to the published values
+const invalidMode: RecallMatchMode = 'other';
 // @ts-expect-error include_scores must be boolean
 const invalid: RecallRequest = { ...recall, include_scores: 'true' };
 // @ts-expect-error include_identity must be boolean
 const invalidIdentity: RecallRequest = { ...recall, include_identity: 'true' };
-const canonical: Promise<CanonicalRecallResponse> = client.recallCanonical(JSON.stringify(scored));
-const v1: Promise<RecallResponse> = client.recall(JSON.stringify(scored));
+const canonical: Promise<CanonicalRecallResponse> = client.recallCanonical(JSON.stringify(page));
+const v1: Promise<RecallResponse> = client.recall(JSON.stringify(page));
 for (const response of [await canonical, await v1]) {
+  const cursor: string | undefined = response.next_cursor;
+  const expansion: RecallQueryExpansion | undefined = response.query_expansion;
+  if (expansion) {
+    const original: string = expansion.original_query;
+    const terms: string[] = expansion.normalized_terms;
+    const mode: RecallMatchMode = expansion.match_mode;
+  }
+  // @ts-expect-error the last page may omit next_cursor
+  const requiredCursor: string = response.next_cursor;
+  // @ts-expect-error query expansion is opt-in
+  const requiredExpansion: RecallQueryExpansion = response.query_expansion;
   const memoryId: `mem_${string}` | undefined = response.results[0].memory_id;
   const score: number | undefined = response.results[0].score;
   // @ts-expect-error scores may be absent

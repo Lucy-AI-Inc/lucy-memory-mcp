@@ -234,6 +234,45 @@ test("recall permits up to 20 scored results without extending stored memories",
   assert.equal(ajv.validate(`${SCHEMA_BASE}replace-transition.schema.json`, transition), false);
 });
 
+test("recall schemas agree on optional cursors and closed query expansion metadata", async () => {
+  const { ajv } = await compilePublicSchemas();
+  const validateRequest = ajv.getSchema(`${SCHEMA_BASE}recall-request.schema.json`);
+  const validateResponse = ajv.getSchema(`${SCHEMA_BASE}recall-response.schema.json`);
+  const canonical = await loadJson("schemas/canonical-recall/response.schema.json");
+  const request = await loadJson("fixtures/v1/positive/recall-request.json");
+  const response = await loadJson("fixtures/v1/positive/recall-response.json");
+  const { next_cursor, query_expansion } = validateResponse.schema.properties;
+  assert.deepEqual(validateRequest.schema.properties.cursor, next_cursor);
+  assert.deepEqual(canonical.properties.next_cursor, next_cursor);
+  assert.deepEqual(canonical.properties.query_expansion, query_expansion);
+  for (const cursor of ["x", "Az0_".repeat(64)]) {
+    assert.equal(validateRequest({ ...request, cursor, include_query_expansion: true }), true);
+    assert.equal(validateResponse({ ...response, next_cursor: cursor }), true);
+  }
+  for (const cursor of ["", "x".repeat(257), "a b", "a/b", "a=", "a\n", 1, null]) {
+    assert.equal(validateRequest({ ...request, cursor }), false);
+    assert.equal(validateResponse({ ...response, next_cursor: cursor }), false);
+  }
+  for (const invalid of [{ include_query_expansion: "true" }, { next_cursor: "a" }, { query_expansion: {} }]) {
+    assert.equal(validateRequest({ ...request, ...invalid }), false);
+  }
+  const terms = Array.from({ length: 64 }, (_, index) => `term${index}`);
+  const expansion = { original_query: "a".repeat(1024), normalized_terms: terms, match_mode: "ranked" };
+  for (const match_mode of ["unfiltered", "literal", "ranked"]) {
+    assert.equal(validateResponse({ ...response, query_expansion: { ...expansion, match_mode } }), true);
+  }
+  for (const key of Object.keys(expansion)) {
+    const { [key]: omitted, ...incomplete } = expansion;
+    assert.equal(validateResponse({ ...response, query_expansion: incomplete }), false);
+  }
+  for (const invalid of [
+    { original_query: "a".repeat(1025) }, { normalized_terms: [...terms, "extra"] },
+    { normalized_terms: ["a", "a"] }, { normalized_terms: [1] }, { match_mode: "other" }, { extra: true },
+  ]) {
+    assert.equal(validateResponse({ ...response, query_expansion: { ...expansion, ...invalid } }), false);
+  }
+});
+
 test("public error responses reject undeclared nested detail data", async () => {
   const registry = await compilePublicSchemas();
   const validate = registry.ajv.getSchema(`${SCHEMA_BASE}error.schema.json`);

@@ -43,8 +43,10 @@ Recall approved, active Lucy memory.
 | `keys` | no | Maximum 20 keys |
 | `kinds` | no | `fact`, `preference`, `decision`, `rule`, `context` |
 | `limit` | no | Integer 1-20; default 3. Trailing results are omitted if the response would exceed 65536 bytes. |
+| `cursor` | no | Pass the previous response's `next_cursor` unchanged. The token contains 1-256 ASCII letters, digits, underscores or hyphens. |
 | `include_identity` | no | Boolean; default `false`. Set to `true` to request `memory_id` and `version` for governed records. Ordinary or legacy records can have `version: null` and omit `memory_id`. |
 | `include_scores` | no | Boolean; default `false`. When `true`, each result includes its ranking `score` rounded to four decimal places, or `0` for unranked matches. When `false` or omitted, results omit `score`. |
+| `include_query_expansion` | no | Boolean; default `false`. Set to `true` to include `query_expansion` in the response. |
 
 Request limit: 8192 UTF-8 bytes.
 
@@ -91,6 +93,10 @@ This governed result shows `include_identity: true`. Every result has a `record_
 ```
 
 Response limit: 65536 UTF-8 bytes.
+
+If `next_cursor` is present, pass it as `cursor` to fetch the next page. Keep `query`, `scope`, `keys`, `kinds`, opt-in flags and the `X-Lucy-Memory-Projection` header unchanged. Stop when `next_cursor` is absent.
+
+Only requests with `include_query_expansion: true` return `query_expansion`. It contains `original_query` (the exact request query), `normalized_terms` (up to 64 unique strings) and `match_mode` (`unfiltered`, `literal` or `ranked`).
 
 An empty `results` array is successful and does not disclose whether a non-visible record exists.
 

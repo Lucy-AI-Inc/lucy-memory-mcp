@@ -69,6 +69,7 @@ export const LUCY_MEMORY_TOOLS = Object.freeze([
       'Recall active approved Lucy memory only. Use for durable preferences, identity, standing rules, project decisions, or explicit remember/recall requests. '
       + 'Do not use for arithmetic, weather, news, one-shot drafting, or pending proposal status (use memory_proposal_status). '
       + 'This read-only lookup requires a query and a structured scope. Set include_identity: true to request governed memory_id and version (for example, when targeting a governed memory for forget or revoke). Set include_scores: true for ranking scores. '
+      + 'Set include_query_expansion: true for query expansion metadata. For the next page, pass next_cursor as cursor and keep the query, scope, filters, and opt-in flags unchanged. '
       + 'Pending proposals are never returned. An empty results array does not disclose whether non-visible records exist.',
     ),
     annotations: Object.freeze({ readOnlyHint: true, destructiveHint: false, idempotentHint: false, openWorldHint: true }),

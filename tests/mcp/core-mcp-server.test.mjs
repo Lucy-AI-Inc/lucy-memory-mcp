@@ -402,10 +402,16 @@ test('generic MCP client completes handshake, tools/list, and all three calls th
   ]);
   assert.equal(listed.tools.some(({ name }) => /write|approve|reject|delete|restore|resolve/i.test(name)), false);
   const recallTool = listed.tools.find(({ name }) => name === 'memory_recall');
-  const { limit, include_scores } = recallTool.inputSchema.properties;
+  const { limit, include_scores, cursor, include_query_expansion } = recallTool.inputSchema.properties;
   assert.deepEqual([limit.type, limit.minimum, limit.maximum, limit.default], ['integer', 1, 20, 3]);
   assert.deepEqual([include_scores.type, include_scores.default], ['boolean', false]);
-  assert.equal(recallTool.inputSchema.required.includes('include_scores'), false);
+  assert.deepEqual(recallTool.inputSchema.required, ['query', 'scope']);
+  assert.deepEqual([cursor.type, cursor.minLength, cursor.maxLength, cursor.pattern], ['string', 1, 256, '^[A-Za-z0-9_-]+$']);
+  assert.deepEqual([include_query_expansion.type, include_query_expansion.default], ['boolean', false]);
+  assert.deepEqual(recallTool.outputSchema.properties.next_cursor, cursor);
+  const expansion = recallTool.outputSchema.properties.query_expansion;
+  assert.deepEqual(expansion.required, ['original_query', 'normalized_terms', 'match_mode']);
+  assert.deepEqual(expansion.properties.match_mode.enum, ['unfiltered', 'literal', 'ranked']);
   assert.equal(recallTool.outputSchema.properties.results.maxItems, 20);
   const result = recallTool.outputSchema.$defs.result;
   assert.equal(result.properties.score.type, 'number');
@@ -748,11 +754,35 @@ test('memory_recall forwards the score opt-in and returns ranked and unranked sc
   assert.equal(errorPayload(unexpected).code, 'malformed_response');
 });
 
+test('memory_recall passes the next cursor and preserves query expansion across pages', async (t) => {
+  const request = { ...recallRequest(), keys: ['profile.name'], kinds: ['fact'], include_query_expansion: true };
+  const query_expansion = { original_query: request.query, normalized_terms: ['profile'], match_mode: 'ranked' };
+  const first = { ...recallResponse(), query_expansion, next_cursor: 'page-2_A' };
+  const last = { ...recallResponse(), query_expansion };
+  const calls = [];
+  const client = await inMemoryHarness(t, async ({ payload }) => {
+    calls.push(JSON.parse(payload));
+    return response(calls.length === 1 ? first : last);
+  });
+  const call = (args) => client.callTool({ name: 'memory_recall', arguments: args });
+  for (const invalid of [{ cursor: 'a/b' }, { include_query_expansion: 'true' }]) {
+    assert.equal(errorPayload(await call({ ...request, ...invalid })).code, 'validation_failure');
+  }
+  const page = await call(request);
+  assert.deepEqual(page.structuredContent, first);
+  assert.deepEqual(JSON.parse(page.content[0].text), first);
+  const next = { ...request, cursor: page.structuredContent.next_cursor };
+  assert.deepEqual((await call(next)).structuredContent, last);
+  assert.deepEqual(calls, [request, next]);
+  assert.equal(errorPayload(await call(recallRequest())).code, 'malformed_response');
+});
+
 test('Lucy tool descriptions explain when to use each tool and how to interpret its outcome', () => {
   const [recall, propose, status] = LUCY_MEMORY_TOOLS.map((tool) => tool.description);
   assert.match(recall, /active approved.*standing rules/i);
   assert.match(recall, /do not use.*one-shot drafting.*memory_proposal_status/i);
   assert.match(recall, /read-only.*query.*scope.*include_identity.*forget or revoke.*include_scores/i);
+  assert.match(recall, /include_query_expansion: true.*next_cursor as cursor.*unchanged/i);
   assert.match(recall, /empty results.*does not disclose/i);
 
   assert.match(propose, /create.*replace.*forget.*revoke.*auto memory.*approval/i);
@@ -777,6 +807,7 @@ test('Lucy tool schemas describe each request, response, and nested field', () =
     ...recallInput.properties.scope.oneOf,
     ...Object.values(canonicalRecallOutput.$defs),
     ...canonicalRecallOutput.$defs.scope.oneOf,
+    canonicalRecallOutput.properties.query_expansion,
     ...requested.oneOf,
     result.oneOf.find(({ type }) => type === 'object'),
   ]) {

@@ -18,6 +18,7 @@ const RECORD_ID = new RegExp(`^${NON_WS.source}+$`);
 const PROPOSAL = /^proposal_[A-Za-z0-9_-]+$/;
 const IDEMPOTENCY = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const AUTHORITY = new Set(['tenant', 'tenantid', 'tenantauthority', 'account', 'accountid', 'accountauthority']);
+const isOwnEnumerable = (value, key) => Object.prototype.propertyIsEnumerable.call(value, key);
 
 function plain(value) {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return false;
@@ -81,17 +82,21 @@ export function validateKind(kind) {
 }
 export function validateRecallRequest(request) {
   object(request, 'recall request'); noAuthority(request);
-  const fields = new Set(['query', 'scope', 'keys', 'kinds', 'limit', 'include_scores', 'include_identity']);
+  const fields = new Set(['query', 'scope', 'keys', 'kinds', 'limit', 'cursor', 'include_scores', 'include_identity', 'include_query_expansion']);
   allowed(request, fields, 'recall request');
   for (const field of fields) {
-    if (field in request && !Object.hasOwn(request, field)) throw new ValidationFailureError(`${field} must not be inherited.`);
+    if (field in request && !isOwnEnumerable(request, field)) throw new ValidationFailureError(`${field} must be an own enumerable property.`);
   }
   bounded(request.query, 'query', { max: 1024 }); validateScope(request.scope);
   if (Object.hasOwn(request, 'keys')) unique(request.keys, 'keys', 20, validateKey);
   if (Object.hasOwn(request, 'kinds')) unique(request.kinds, 'kinds', MEMORY_KINDS.length, validateKind);
   if (Object.hasOwn(request, 'limit') && (!Number.isInteger(request.limit) || request.limit < 1 || request.limit > 20)) throw new ValidationFailureError('limit must be an integer between 1 and 20.');
-  if (Object.hasOwn(request, 'include_scores') && typeof request.include_scores !== 'boolean') throw new ValidationFailureError('include_scores must be a boolean.');
-  if (Object.hasOwn(request, 'include_identity') && typeof request.include_identity !== 'boolean') throw new ValidationFailureError('include_identity must be a boolean.');
+  if (Object.hasOwn(request, 'cursor') && (typeof request.cursor !== 'string' || request.cursor.length > 256 || !/^[A-Za-z0-9_-]+$/.test(request.cursor))) {
+    throw new ValidationFailureError('cursor must contain 1 to 256 letters, digits, underscores or hyphens.');
+  }
+  for (const field of ['include_scores', 'include_identity', 'include_query_expansion']) {
+    if (Object.hasOwn(request, field) && typeof request[field] !== 'boolean') throw new ValidationFailureError(`${field} must be a boolean.`);
+  }
   return request;
 }
 function commonProposal(request, keys) {
@@ -145,9 +150,9 @@ export function toRecallRequestDto(request) {
   const entries = [['query', request.query], ['scope', scopeDto(request.scope)]];
   if (Object.hasOwn(request, 'keys')) entries.push(['keys', frozenList(request.keys)]);
   if (Object.hasOwn(request, 'kinds')) entries.push(['kinds', frozenList(request.kinds)]);
-  if (Object.hasOwn(request, 'limit')) entries.push(['limit', request.limit]);
-  if (Object.hasOwn(request, 'include_scores')) entries.push(['include_scores', request.include_scores]);
-  if (Object.hasOwn(request, 'include_identity')) entries.push(['include_identity', request.include_identity]);
+  for (const field of ['limit', 'cursor', 'include_scores', 'include_identity', 'include_query_expansion']) {
+    if (Object.hasOwn(request, field)) entries.push([field, request[field]]);
+  }
   return frozenRecord(entries);
 }
 export function toProposalRequestDto(request) {
@@ -163,7 +168,25 @@ export function toProposalStatusRequestDto(request) {
   validateProposalStatusRequest(request);
   return frozenRecord([['proposal_id', request.proposal_id]]);
 }
-export function validateRecallResults(results, request) {
+export function validateRecallOptions(value, request) {
+  if ('next_cursor' in value && (!isOwnEnumerable(value, 'next_cursor') || value.next_cursor === undefined)) {
+    throw new MalformedResponseError('Recall response requires an own, enumerable, defined next_cursor when present.');
+  }
+  if (request && isOwnEnumerable(request, 'include_query_expansion') && request.include_query_expansion === true) {
+    const expansion = isOwnEnumerable(value, 'query_expansion') ? value.query_expansion : undefined;
+    const fields = ['original_query', 'normalized_terms', 'match_mode'];
+    if (!plain(expansion) || Reflect.ownKeys(expansion).length !== fields.length
+      || !fields.every((key) => isOwnEnumerable(expansion, key)) || expansion.original_query !== request.query) {
+      throw new MalformedResponseError('Recall response requires query_expansion matching the original query.');
+    }
+    if (new Set(expansion.normalized_terms).size !== expansion.normalized_terms.length) {
+      throw new MalformedResponseError('Recall response requires unique normalized_terms.');
+    }
+  } else if ('query_expansion' in value) {
+    throw new MalformedResponseError('Recall response includes unrequested query_expansion.');
+  }
+  if (!request) return;
+  const { results } = value;
   if (results.length > (request.limit ?? 3)) throw new MalformedResponseError('Recall response exceeds the requested limit.');
   const includeIdentity = Object.hasOwn(request, 'include_identity') && request.include_identity === true;
   for (const result of results) {
@@ -180,7 +203,7 @@ export function validateRecallResults(results, request) {
 export function validateRecallResponse(value, request) {
   malformedUnlessValid('recall-response', value, 'recall response');
   if (request && !matchesScope(value.scope, request.scope)) throw new MalformedResponseError('Recall response scope does not match the request.');
-  if (request) validateRecallResults(value.results, request);
+  validateRecallOptions(value, request);
   for (const memory of value.results) {
     if (!request && 'memory_id' in memory) throw new MalformedResponseError('Recall result includes an unrequested memory_id.');
     const receipt = memory.receipt;
