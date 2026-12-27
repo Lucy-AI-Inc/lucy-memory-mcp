@@ -2,12 +2,16 @@
 
 Lucy Memory MCP connects MCP-compatible agents to the Lucy API. Agents can recall approved preferences, identity facts, project decisions, and operating rules across sessions and tools.
 
-Use it when you want to:
+## Audit a full memory scope with `/reconcile`
 
-- keep approved user preferences consistent across agents;
-- carry project decisions and rules into later sessions;
-- propose durable facts for review without granting an agent direct write access;
-- inspect whether a proposal is still pending or has reached a final state.
+Choose the `reconcile` MCP prompt to review your memories without changing them. It defaults to `user`. Choose `workspace` or provide `scope_kind: project` and a `project_id` to review a different scope.
+
+1. Start with `memory_list_recent`, then page through active memories with `memory_recall`, collecting `notices` and reporting any gaps in coverage.
+2. Group contradictions, near-duplicates, stale facts, superseded rules and pending conflicts.
+3. Compare old and new IDs, keys and versions side by side. Decide what to merge, retire or keep.
+4. **Only after your explicit direction**, submit the selected proposals, report their IDs and check their status.
+
+See the [full audit guide](docs/reconcile.md) for the cursor walk and an example review plan. The prompt adds no tools or approval authority.
 
 ## Tools and authority
 
@@ -22,13 +26,34 @@ The server exposes exactly four tools:
 
 The Lucy credential determines tenant and account authority; clients do not submit tenant or account IDs. Only Lucy can approve or apply a change. The agent has no direct write, delete, approval, or restoration tool.
 
+### Find recent changes and follow conflicts
+
+Call `memory_list_recent` with `{}` for the latest 10 file and memory previews, or `{"types":["memory"],"limit":20}` for memories only. For a search, use `memory_recall`:
+
+```json
+{
+  "query": "indentation",
+  "scope": { "kind": "project", "id": "project_abc" },
+  "limit": 20,
+  "include_identity": true,
+  "include_query_expansion": true
+}
+```
+
+Inspect `query_expansion` to see how Lucy matched the query. Pass each `next_cursor` back as `cursor` until absent, keeping the query, scope, filters and flags unchanged. Surface structured `notices` on every page, including pending conflicts.
+
+When `memory_propose` or `memory_proposal_status` returns `has_conflict: true`, show the user `conflict_summary` and the candidate references in `conflict`. Ask them to resolve it in Lucy. Never silently overwrite or forget a conflicting memory.
+
 ### Can I ask my agent to forget something?
 
-> Forget my old indentation preference for this project.
+Yes. Recall the exact target first, as above. Check the content, key and scope with the user if the match is ambiguous. Then choose **one** `memory_propose` operation:
 
-Starting in v0.2.0, an agent with `memory:read` and `memory:propose` can locate the record with `memory_recall` and request removal through `memory_propose` using `forget` or `revoke`.
+| User request | Proposal |
+|---|---|
+| “Forget my old indentation preference.” | [Forget a legacy record](docs/tool-reference.md#forget-by-record-id) with `operation: forget` and its `record_id`. |
+| “Withdraw the rule requiring tabs.” | [Revoke a governed rule](docs/tool-reference.md#revoke-by-memory-id) with `operation: revoke` and its `memory_id`. |
 
-With Auto Memory enabled, either request can take effect immediately. Otherwise it waits for human approval in Lucy. While pending, the existing memory stays active. After approval, the record leaves active recall, but Lucy preserves the audit history. See the [forget and revoke examples](docs/tool-reference.md#forget-and-revoke).
+For either operation, send exactly one identifier, the same scope, a nonempty key, a justification and a fresh UUID `idempotency_key`. Auto Memory may approve immediately. If Lucy returns `id: proposal_456` and `status: pending`, call `memory_proposal_status` with `{"proposal_id":"proposal_456"}`. The memory stays active until approved, then leaves active recall with its audit history intact.
 
 ## Proposal lifecycle
 
@@ -118,7 +143,7 @@ The supported package entry points are:
 | Entry point | Purpose |
 |---|---|
 | `@trylucy/agent-memory` | Client, HTTP transport, validation helpers, public types, and normalized errors |
-| `@trylucy/agent-memory/mcp` | MCP server factory and tool definitions |
+| `@trylucy/agent-memory/mcp` | MCP server factory, tools and prompt definitions |
 | `@trylucy/agent-memory/mcp/stdio` | Stdio runtime helpers |
 | `@trylucy/agent-memory/mcp/http` | Streamable HTTP runtime helpers |
 | `@trylucy/agent-memory/mcp/resource-server` | OAuth validation and RFC 9728 metadata |

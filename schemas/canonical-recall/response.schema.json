@@ -25,7 +25,16 @@
         "match_mode": { "type": "string", "enum": ["unfiltered", "literal", "ranked"], "description": "How Lucy matched the recall query: unfiltered, literal, or ranked." }
       }
     },
-    "notices": { "type": "array", "maxItems": 0, "description": "Recall notices. Always empty in this schema version." }
+    "notices": {
+      "type": "array",
+      "maxItems": 20,
+      "description": "Notices to surface to the user alongside recall results.",
+      "items": {
+        "type": "object",
+        "minProperties": 1,
+        "description": "Structured notice returned by Lucy, such as a pending conflict notice for recalled memories."
+      }
+    }
   },
   "$defs": {
     "timestamp": { "type": "string", "format": "date-time", "description": "Date and time including the time zone.", "examples": ["2026-08-24T12:06:00Z"] },

@@ -2,6 +2,12 @@ import type { Server } from '@modelcontextprotocol/server';
 import type { AgentMemoryClient } from '../client/index.js';
 
 export type LucyMemoryToolName = 'memory_recall' | 'memory_list_recent' | 'memory_propose' | 'memory_proposal_status';
+export type LucyMemoryPromptName = 'reconcile';
+export interface LucyMemoryPromptDefinition {
+  readonly name: LucyMemoryPromptName;
+  readonly description: string;
+  readonly arguments: readonly Readonly<{ name: 'scope_kind' | 'project_id'; description: string; required: false }>[];
+}
 export interface McpSafeError {
   code: string;
   message: string;
@@ -62,5 +68,7 @@ export interface LucyMemoryMcpOperabilityEvent {
 }
 export const LUCY_MEMORY_TOOL_NAMES: readonly LucyMemoryToolName[];
 export const LUCY_MEMORY_TOOLS: readonly LucyMemoryToolDefinition[];
+export const LUCY_MEMORY_PROMPT_NAMES: readonly LucyMemoryPromptName[];
+export const LUCY_MEMORY_PROMPTS: readonly LucyMemoryPromptDefinition[];
 export function safeMcpError(error: unknown, operation?: LucyMemoryToolName): McpSafeError;
 export function createLucyMemoryMcpServer(options: LucyMemoryMcpServerOptions): Promise<Server>;

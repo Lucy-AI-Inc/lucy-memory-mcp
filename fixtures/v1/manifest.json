@@ -399,6 +399,28 @@
       "valid": true
     },
     {
+      "expected_error": {
+        "instance_path": "/status",
+        "keyword": "const",
+        "params": { "allowedValue": "pending" }
+      },
+      "file": "fixtures/v1/negative/proposal-approved-conflict.json",
+      "id": "proposal-approved-conflict",
+      "schema": "https://schemas.trylucy.ai/agent-memory/v1/proposal-status.schema.json",
+      "valid": false
+    },
+    {
+      "expected_error": {
+        "instance_path": "/conflict/candidates/0",
+        "keyword": "additionalProperties",
+        "params": { "additionalProperty": "content" }
+      },
+      "file": "fixtures/v1/negative/proposal-conflict-candidate-content.json",
+      "id": "proposal-conflict-candidate-content",
+      "schema": "https://schemas.trylucy.ai/agent-memory/v1/proposal-status.schema.json",
+      "valid": false
+    },
+    {
       "file": "fixtures/v1/positive/proposal-create-approved.json",
       "id": "proposal-create-approved",
       "schema": "https://schemas.trylucy.ai/agent-memory/v1/proposal-status.schema.json",
@@ -439,6 +461,23 @@
       "id": "proposal-pending",
       "schema": "https://schemas.trylucy.ai/agent-memory/v1/proposal-status.schema.json",
       "valid": true
+    },
+    {
+      "file": "fixtures/v1/positive/proposal-pending-conflict.json",
+      "id": "proposal-pending-conflict",
+      "schema": "https://schemas.trylucy.ai/agent-memory/v1/proposal-status.schema.json",
+      "valid": true
+    },
+    {
+      "expected_error": {
+        "instance_path": "",
+        "keyword": "required",
+        "params": { "missingProperty": "conflict_summary" }
+      },
+      "file": "fixtures/v1/negative/proposal-pending-partial-conflict.json",
+      "id": "proposal-pending-partial-conflict",
+      "schema": "https://schemas.trylucy.ai/agent-memory/v1/proposal-status.schema.json",
+      "valid": false
     },
     {
       "file": "fixtures/v1/positive/proposal-rejected.json",
@@ -517,6 +556,12 @@
       "file": "fixtures/v1/positive/public-surface.json",
       "id": "public-surface",
       "schema": "https://schemas.trylucy.ai/agent-memory/v1/public-surface.schema.json",
+      "valid": true
+    },
+    {
+      "file": "fixtures/v1/positive/recall-conflict-notice.json",
+      "id": "recall-conflict-notice",
+      "schema": "https://schemas.trylucy.ai/agent-memory/v1/recall-response.schema.json",
       "valid": true
     },
     {

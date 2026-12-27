@@ -1,0 +1,11 @@
+{
+  "schema_version": "1",
+  "request_id": "req_abc",
+  "as_of": "2026-08-09T10:06:00Z",
+  "consistency": "canonical_active",
+  "scope": { "kind": "project", "id": "project_abc" },
+  "results": [],
+  "notices": [
+    { "type": "pending_conflict", "key": "style.indentation", "proposal_id": "proposal_456" }
+  ]
+}

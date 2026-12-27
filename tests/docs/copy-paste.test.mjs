@@ -96,6 +96,13 @@ test('canonical recall examples request and return governed identity', () => {
   validateCanonicalRecallResponse(response, request);
   assert.equal(request.include_identity, true);
   assert.ok(response.results[0]?.memory_id);
+  assert.equal(response.notices[0].type, 'pending_conflict');
+});
+
+test('documented pending conflict is a valid proposal response requiring human resolution', () => {
+  const proposal = example('### Pending response', MCP_SCHEMAS.proposalOutput);
+  assert.equal(proposal.has_conflict, true);
+  assert.equal(proposal.conflict.resolution_required, 'human_in_lucy');
 });
 
 test('recent examples list file previews in the requested workspace', () => {
@@ -132,7 +139,7 @@ for (const [heading, operation, target, id] of [
 
 test('relative documentation links resolve to existing paths and headings', () => {
   const files = [
-    'README.md', 'docs/tool-reference.md', 'docs/concepts.md', 'docs/architecture.md',
+    'README.md', 'docs/README.md', 'docs/reconcile.md', 'docs/tool-reference.md', 'docs/concepts.md', 'docs/architecture.md',
     'docs/quickstart.md', '.github/skills/lucy-memory-first/SKILL.md',
   ];
   for (const file of files) {

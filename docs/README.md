@@ -13,6 +13,7 @@ Lucy Memory MCP connects MCP-compatible applications to the Lucy API. Start with
 - [Concepts and lifecycle](concepts.md)
 - [Architecture and trust boundaries](architecture.md)
 - [MCP tool reference](tool-reference.md)
+- [Audit a full memory scope with `/reconcile`](reconcile.md)
 - [Proposal recovery](recovery.md)
 
 ## Build an integration

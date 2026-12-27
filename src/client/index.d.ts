@@ -63,6 +63,9 @@ export interface RecallQueryExpansion {
   match_mode: RecallMatchMode;
 }
 
+export type RecallNoticeObject = Record<string, unknown>;
+export type RecallNotice = string | RecallNoticeObject;
+
 export interface RecallResponse {
   schema_version: '1';
   request_id: `req_${string}`;
@@ -70,7 +73,7 @@ export interface RecallResponse {
   consistency: 'canonical_active';
   scope: MemoryScope;
   results: ActiveMemory[];
-  notices: string[];
+  notices: RecallNotice[];
   next_cursor?: string;
   query_expansion?: RecallQueryExpansion;
   /** Present when Lucy returns x-lucy-memory-operation-id; attached after AM-01 validation. */
@@ -107,7 +110,7 @@ export interface CanonicalRecallResponse {
   consistency: 'canonical_active';
   scope: MemoryScope;
   results: CanonicalRecallResult[];
-  notices: [];
+  notices: RecallNoticeObject[];
   next_cursor?: string;
   query_expansion?: RecallQueryExpansion;
   operation_id?: string;
@@ -180,12 +183,29 @@ export interface ProposalResult {
   receipt_id: `rcpt_${string}`;
 }
 
+export type ProposalConflictReason = 'same_key' | 'semantic_contradiction' | 'pending_conflict_target';
+export interface ProposalConflictCandidate {
+  record_id: string | null;
+  memory_id: string | null;
+  key: string | null;
+  version: number | null;
+  reason: ProposalConflictReason;
+}
+export interface ProposalConflict {
+  status: 'unresolved';
+  resolution_required: 'human_in_lucy';
+  candidates: ProposalConflictCandidate[];
+}
+
 export interface ProposalStatus {
   schema_version: '1';
   id: `proposal_${string}`;
   proposal_version: 1;
   operation: ProposalRequest['operation'];
   status: ProposalLifecycle;
+  has_conflict?: true;
+  conflict_summary?: string;
+  conflict?: ProposalConflict;
   requested: {
     memory_id?: `mem_${string}`;
     expected_version?: number;
