@@ -2,7 +2,7 @@
   "schema_version": "1",
   "name": "lucy-agent-manifest",
   "sentence": "Lucy is where approved facts about you and your work live across agents. Your agent's local memory is only its private notebook.",
-  "tools": ["memory_recall", "memory_propose", "memory_proposal_status"],
+  "tools": ["memory_recall", "memory_list_recent", "memory_propose", "memory_proposal_status"],
   "permissions": ["memory:read", "memory:propose"],
   "forbidden": ["memory:write", "memory:resolve", "memory:approve", "memory:delete", "memory:restore"],
   "laws": [
@@ -14,6 +14,7 @@
   ],
   "http": [
     "POST /api/lucy/agent-memory/v1/recall",
+    "GET /api/lucy/agent-memory/v1/recent",
     "POST /api/lucy/agent-memory/v1/proposals",
     "GET /api/lucy/agent-memory/v1/proposals/{proposal_id}"
   ],

@@ -38,9 +38,10 @@ The prose documentation explains the package, while these tracked artifacts defi
 - [Fixtures](../fixtures/)
 - [Public TypeScript declarations](../src/client/index.d.ts)
 
-The public MCP surface contains exactly three tools:
+The public MCP surface contains exactly four tools:
 
 - `memory_recall`
+- `memory_list_recent`
 - `memory_propose`
 - `memory_proposal_status`
 

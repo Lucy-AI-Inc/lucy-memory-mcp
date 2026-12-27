@@ -8,7 +8,7 @@
     "node": ">=20 <25"
   },
   "name": "@trylucy/agent-memory",
-  "description": "Official Lucy MCP runtime for governed agent memory. Three tools only: recall, propose, proposal status.",
+  "description": "Official Lucy MCP runtime for governed agent memory. Four tools: recall, list recent files and memories, propose, proposal status.",
   "license": "Apache-2.0",
   "private": false,
   "repository": {

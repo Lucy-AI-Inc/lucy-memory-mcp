@@ -1,6 +1,7 @@
 {
   "mcp_tools": [
     "memory_recall",
+    "memory_list_recent",
     "memory_propose",
     "memory_proposal_status",
     "memory_resolve"

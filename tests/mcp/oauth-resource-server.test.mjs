@@ -167,6 +167,7 @@ test('scope enforcement is per tool and never narrows tools/list advertisement',
     authorization: `Bearer ${jwt({ scope: 'memory:read' })}`,
   });
   assert.equal(requireHostedMcpScope(context, 'memory_recall'), 'memory:read');
+  assert.equal(requireHostedMcpScope(context, 'memory_list_recent'), 'memory:read');
   assert.equal(requireHostedMcpScope(context, 'memory_proposal_status'), 'memory:read');
   await failure(Promise.resolve().then(() => requireHostedMcpScope(context, 'memory_propose')), 'insufficient_scope', 403);
 });

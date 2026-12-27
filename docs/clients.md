@@ -3,6 +3,7 @@
 Connect your MCP host over stdio or [Streamable HTTP](http-api.md#streamable-http). Either way, the host should discover exactly these tools:
 
 - `memory_recall`
+- `memory_list_recent`
 - `memory_propose`
 - `memory_proposal_status`
 
@@ -89,7 +90,7 @@ Verify the two layers independently.
 ### 1. MCP connected
 
 1. Confirm the stdio command starts or the HTTP client connects to the MCP endpoint.
-2. Confirm exactly the three Lucy tools above are discovered.
+2. Confirm exactly the four Lucy tools above are discovered.
 3. Run a safe recall. An empty result is valid.
 4. Submit a non-sensitive proposal and inspect its status.
 5. Confirm a pending proposal is not described as saved.

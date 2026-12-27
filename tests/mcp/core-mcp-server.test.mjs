@@ -24,6 +24,7 @@ const PATCHED_MCP_SDK_VERSION = '2.3.1';
 const MCP_2026_07_28 = '2026-07-28';
 const FROZEN_TOOL_NAMES = Object.freeze([
   'memory_recall',
+  'memory_list_recent',
   'memory_propose',
   'memory_proposal_status',
 ]);
@@ -51,11 +52,12 @@ function stdioBinTransport() {
 async function assertFrozenLucyToolSurface(client) {
   const listed = await client.listTools();
   assert.deepEqual(listed.tools.map(({ name }) => name), [...FROZEN_TOOL_NAMES]);
-  assert.equal(listed.tools.length, 3);
   assert.equal(listed.tools.some(({ name }) => /write|approve|reject|delete|restore|resolve/i.test(name)), false);
   const recalled = await client.callTool({ name: 'memory_recall', arguments: recallRequest() });
   assert.equal(recalled.isError, undefined);
   assert.equal(recalled.structuredContent.consistency, 'canonical_active');
+  const recent = await client.callTool({ name: 'memory_list_recent', arguments: {} });
+  assert.deepEqual(recent.structuredContent.types, ['file', 'memory']);
   const proposed = await client.callTool({ name: 'memory_propose', arguments: proposeRequest() });
   assert.equal(proposed.isError, undefined);
   assert.equal(proposed.content.length, 1);
@@ -301,20 +303,16 @@ test('hostile admission decisions and operability callback failures stay contain
   })).isError, undefined);
 });
 
-test('core MCP server exports exactly the three frozen Lucy memory tools', async () => {
+test('core MCP server exports exactly the four frozen Lucy memory tools', async () => {
   assert.equal(PACKAGE.dependencies['@modelcontextprotocol/server'], PATCHED_MCP_SDK_VERSION);
   assert.equal(PACKAGE.dependencies['@modelcontextprotocol/client'], undefined);
   assert.equal(PACKAGE.devDependencies['@modelcontextprotocol/client'], PATCHED_MCP_SDK_VERSION);
   assert.equal('@modelcontextprotocol/sdk' in PACKAGE.dependencies, false);
   assert.equal(LATEST_PROTOCOL_VERSION, '2025-11-25');
   const api = await import('../../src/mcp/server.mjs');
-  assert.deepEqual(api.LUCY_MEMORY_TOOL_NAMES, [
-    'memory_recall',
-    'memory_propose',
-    'memory_proposal_status',
-  ]);
+  assert.deepEqual(api.LUCY_MEMORY_TOOL_NAMES, FROZEN_TOOL_NAMES);
   assert.equal(typeof api.createLucyMemoryMcpServer, 'function');
-  assert.equal(new Set(LUCY_MEMORY_TOOLS.map(({ name }) => name)).size, 3);
+  assert.deepEqual(LUCY_MEMORY_TOOLS.map(({ name }) => name), FROZEN_TOOL_NAMES);
 });
 
 test('MCP SDK dependencies stay patched and production-separated', () => {
@@ -372,7 +370,7 @@ test('configuration loads only the frozen permissions and bounded timeout', () =
   }), (error) => error.code === 'CONFIGURATION_ERROR');
 });
 
-test('generic MCP client completes handshake, tools/list, and all three calls through the real bin entry', async (t) => {
+test('generic MCP client completes handshake, tools/list, and all four calls through the real bin entry', async (t) => {
   const serverEntry = new URL('../../src/mcp/bin.mjs', import.meta.url);
   const mockTransport = new URL('./mock/space%20path/transport%20%23module.mjs', import.meta.url);
   const transport = new StdioClientTransport({
@@ -395,11 +393,7 @@ test('generic MCP client completes handshake, tools/list, and all three calls th
   assert.equal(instructions, readFileSync(fileURLToPath(new URL('../../.github/skills/lucy-memory-first/SKILL.md', import.meta.url)), 'utf8'));
 
   const listed = await client.listTools();
-  assert.deepEqual(listed.tools.map(({ name }) => name), [
-    'memory_recall',
-    'memory_propose',
-    'memory_proposal_status',
-  ]);
+  assert.deepEqual(listed.tools.map(({ name }) => name), FROZEN_TOOL_NAMES);
   assert.equal(listed.tools.some(({ name }) => /write|approve|reject|delete|restore|resolve/i.test(name)), false);
   const recallTool = listed.tools.find(({ name }) => name === 'memory_recall');
   const { limit, include_scores, cursor, include_query_expansion } = recallTool.inputSchema.properties;
@@ -427,6 +421,12 @@ test('generic MCP client completes handshake, tools/list, and all three calls th
   assert.equal(recallScopes[2].properties.id.pattern, '^project_[A-Za-z0-9_-]+$');
   assert.equal(recallScopes[2].properties.id.maxLength, 128);
   assert.equal(recallTool.annotations.idempotentHint, false);
+  const recentTool = listed.tools.find(({ name }) => name === 'memory_list_recent');
+  assert.deepEqual(recentTool.annotations, { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false });
+  assert.deepEqual(recentTool.inputSchema.properties.scope.oneOf, recallScopes);
+  assert.deepEqual(recentTool.inputSchema.properties.scope.default, USER);
+  assert.deepEqual(recentTool.inputSchema.properties.types.default, ['file', 'memory']);
+  assert.equal(recentTool.inputSchema.properties.limit.default, 10);
   const proposeTool = listed.tools.find(({ name }) => name === 'memory_propose');
   assert.equal(proposeTool.inputSchema.oneOf.length, 3);
   const [createBranch, replaceBranch] = proposeTool.inputSchema.oneOf;
@@ -460,6 +460,9 @@ test('generic MCP client completes handshake, tools/list, and all three calls th
   });
   assert.equal(recalled.isError, undefined);
   assert.equal(recalled.structuredContent.consistency, 'canonical_active');
+
+  const recent = await client.callTool({ name: 'memory_list_recent', arguments: {} });
+  assert.deepEqual(recent.structuredContent.items.map(({ type }) => type), ['file', 'memory']);
 
   const proposed = await client.callTool({ name: 'memory_propose', arguments: proposeRequest() });
   assert.equal(proposed.isError, undefined);
@@ -620,6 +623,7 @@ test('invalid-scope failures describe the accepted forms without exposing upstre
 test('transient MCP errors are retryable only for idempotency-key-backed proposals', async (t) => {
   const cases = [
     ['memory_recall', recallRequest(), false],
+    ['memory_list_recent', {}, false],
     ['memory_propose', proposeRequest(), true],
     ['memory_proposal_status', { proposal_id: 'proposal_test' }, false],
   ];
@@ -777,13 +781,37 @@ test('memory_recall passes the next cursor and preserves query expansion across 
   assert.equal(errorPayload(await call(recallRequest())).code, 'malformed_response');
 });
 
+test('memory_list_recent validates filters, permissions and returned scope', async (t) => {
+  const scope = { kind: 'project', id: 'project_abc' };
+  const body = { schema_version: '1', request_id: 'req_recent', as_of: '2026-08-24T12:00:00Z', scope, types: ['memory'], items: [] };
+  const calls = [];
+  const transport = async ({ operation, payload }) => {
+    calls.push([operation, JSON.parse(payload)]);
+    return response(body);
+  };
+  const name = 'memory_list_recent';
+  const denied = await inMemoryHarness(t, transport, { permissions: ['memory:propose'] });
+  assert.equal(errorPayload(await denied.callTool({ name, arguments: {} })).code, 'authorization_failure');
+  const client = await inMemoryHarness(t, transport, { permissions: ['memory:read'] });
+  for (const args of [{ cursor: 'x' }, { limit: 21 }, { types: ['memory', 'memory'] }]) {
+    assert.equal(errorPayload(await client.callTool({ name, arguments: args })).code, 'validation_failure');
+  }
+  const args = { scope, types: ['memory'], limit: 5 };
+  const result = await client.callTool({ name, arguments: args });
+  assert.deepEqual(calls, [['recent', args]]);
+  assert.deepEqual(result.structuredContent, body);
+  assert.deepEqual(JSON.parse(result.content[0].text), body);
+  assert.equal(errorPayload(await client.callTool({ name, arguments: { ...args, scope: USER } })).code, 'malformed_response');
+});
+
 test('Lucy tool descriptions explain when to use each tool and how to interpret its outcome', () => {
-  const [recall, propose, status] = LUCY_MEMORY_TOOLS.map((tool) => tool.description);
+  const [recall, recent, propose, status] = LUCY_MEMORY_TOOLS.map((tool) => tool.description);
   assert.match(recall, /active approved.*standing rules/i);
   assert.match(recall, /do not use.*one-shot drafting.*memory_proposal_status/i);
   assert.match(recall, /read-only.*query.*scope.*include_identity.*forget or revoke.*include_scores/i);
   assert.match(recall, /include_query_expansion: true.*next_cursor as cursor.*unchanged/i);
   assert.match(recall, /empty results.*does not disclose/i);
+  assert.match(recent, /recently updated files and memories.*scope.*without a query.*read-only/i);
 
   assert.match(propose, /create.*replace.*forget.*revoke.*auto memory.*approval/i);
   assert.match(propose, /do not use.*memory_recall.*memory_proposal_status/i);
@@ -839,10 +867,12 @@ test('tools/list fits within the 64 KiB stdio line limit', () => {
 test('MCP schemas preserve frozen inputs and advertise the strict canonical recall output', () => {
   assert.equal(LUCY_MEMORY_TOOLS[0].inputSchema, MCP_SCHEMAS.recallInput);
   assert.equal(LUCY_MEMORY_TOOLS[0].outputSchema, MCP_SCHEMAS.canonicalRecallOutput);
-  assert.equal(LUCY_MEMORY_TOOLS[1].inputSchema, MCP_SCHEMAS.proposalInput);
-  assert.equal(LUCY_MEMORY_TOOLS[1].outputSchema, MCP_SCHEMAS.proposalOutput);
-  assert.equal(LUCY_MEMORY_TOOLS[2].inputSchema, MCP_SCHEMAS.proposalStatusInput);
+  assert.equal(LUCY_MEMORY_TOOLS[1].inputSchema, MCP_SCHEMAS.recentInput);
+  assert.equal(LUCY_MEMORY_TOOLS[1].outputSchema, MCP_SCHEMAS.recentOutput);
+  assert.equal(LUCY_MEMORY_TOOLS[2].inputSchema, MCP_SCHEMAS.proposalInput);
   assert.equal(LUCY_MEMORY_TOOLS[2].outputSchema, MCP_SCHEMAS.proposalOutput);
+  assert.equal(LUCY_MEMORY_TOOLS[3].inputSchema, MCP_SCHEMAS.proposalStatusInput);
+  assert.equal(LUCY_MEMORY_TOOLS[3].outputSchema, MCP_SCHEMAS.proposalOutput);
   for (const schema of Object.values(MCP_SCHEMAS)) assert.equal(containsExternalSchemaReference(schema), false);
   const ajv = new Ajv2020({ strict: true, allErrors: true });
   addFormats(ajv);
@@ -1035,13 +1065,14 @@ test('server dispatches only captured canonical AgentMemoryClient operations', a
   };
   try {
     await harness.callTool({ name: 'memory_recall', arguments: recallRequest() });
+    await harness.callTool({ name: 'memory_list_recent', arguments: {} });
     await harness.callTool({ name: 'memory_propose', arguments: proposeRequest() });
     await harness.callTool({ name: 'memory_proposal_status', arguments: { proposal_id: 'proposal_test' } });
   } finally {
     AgentMemoryClient.prototype.recallCanonical = originalRecallCanonical;
   }
   assert.equal(overrideCalls, 0);
-  assert.deepEqual(authoritativeCalls, ['canonical-recall', 'propose', 'proposal-status']);
+  assert.deepEqual(authoritativeCalls, ['canonical-recall', 'recent', 'propose', 'proposal-status']);
 });
 
 test('tool annotations are deeply immutable across server instances', async (t) => {

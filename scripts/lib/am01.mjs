@@ -80,6 +80,14 @@ function proposalStatusErrors(value) {
 function semanticErrors(schemaId, value) {
   if (schemaId === `${SCHEMA_BASE}memory.schema.json`) return memoryReceiptErrors(value);
   if (schemaId === `${SCHEMA_BASE}proposal-status.schema.json`) return proposalStatusErrors(value);
+  if (schemaId === `${SCHEMA_BASE}recent-response.schema.json`) {
+    const errors = [];
+    for (const [index, item] of value.items.entries()) {
+      if (!scopesEqual(value.scope, item.scope)) errors.push(semanticError("recentScope", `/items/${index}/scope`));
+      if (!value.types.includes(item.type)) errors.push(semanticError("recentType", `/items/${index}/type`));
+    }
+    return errors;
+  }
   if (schemaId === `${SCHEMA_BASE}recall-response.schema.json`) {
     return (value.results ?? []).flatMap((memory, index) => [
       ...memoryReceiptErrors(memory, `/results/${index}`),
@@ -103,7 +111,7 @@ export async function validateFixture(registry, fixture) {
   const structural = validate(value);
   const errors = [
     ...(validate.errors ?? []).map(({ instancePath, keyword, params, schemaPath }) => ({ instancePath, keyword, params, schemaPath })),
-    ...semanticErrors(fixture.schema, value)
+    ...(structural ? semanticErrors(fixture.schema, value) : [])
   ];
   return {
     valid: Boolean(structural) && errors.length === 0,
@@ -117,7 +125,7 @@ export async function verifyFrozenContract(contract) {
   assert.equal(contract.contract_version, EXPECTED_CONTRACT_VERSION);
   assert.equal(contract.public_schema_version, EXPECTED_SCHEMA_VERSION);
   assert.deepEqual(contract.public_permissions, ["memory:read", "memory:propose"]);
-  assert.deepEqual(contract.mcp_tools, ["memory_recall", "memory_propose", "memory_proposal_status"]);
+  assert.deepEqual(contract.mcp_tools, ["memory_recall", "memory_list_recent", "memory_propose", "memory_proposal_status"]);
   assert.equal(contract.identity.account_source, "server-derived");
   assert.equal(contract.identity.tenant_source, "server-derived");
   assert.equal(contract.identity.client_may_supply_account, false);
@@ -140,6 +148,7 @@ export async function verifyFrozenContract(contract) {
   assert.ok(contract.rule_non_authorities.includes("approval authority"));
   assert.ok(contract.forbidden_public_permissions.includes("memory:write"));
   assert.ok(contract.forbidden_mcp_capabilities.includes("memory_resolve"));
+  assert.ok(contract.forbidden_mcp_capabilities.includes("memory_list"));
   return true;
 }
 function digest(buffer) { return createHash("sha256").update(buffer).digest("hex"); }

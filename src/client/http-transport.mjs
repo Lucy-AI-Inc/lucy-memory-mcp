@@ -113,6 +113,12 @@ function routeFor(operation, payload) {
   if (operation === 'canonical-recall') {
     return { method: 'POST', path: `${PREFIX}/recall`, body: payload, projection: 'canonical-v1' };
   }
+  if (operation === 'recent') {
+    const { limit, types, scope } = JSON.parse(payload);
+    const query = new URLSearchParams({ limit, types: types.join(','), scope_kind: scope.kind });
+    if (scope.kind === 'project') query.set('scope_id', scope.id);
+    return { method: 'GET', path: `${PREFIX}/recent?${query}`, body: null };
+  }
   if (operation === 'propose') {
     return { method: 'POST', path: `${PREFIX}/proposals`, body: payload };
   }

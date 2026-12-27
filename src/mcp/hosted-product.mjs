@@ -1,7 +1,7 @@
 const MAX_RESPONSE_BYTES = 16_384;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const LEASE = /^[0-9a-f]{64}\.[0-9a-f]{64}$/;
-const OPERATIONS = new Set(['memory_recall', 'memory_propose', 'memory_proposal_status']);
+const OPERATIONS = new Set(['memory_recall', 'memory_list_recent', 'memory_propose', 'memory_proposal_status']);
 const SCOPES = new Set(['memory:read', 'memory:propose']);
 
 export class HostedMcpProductError extends Error {

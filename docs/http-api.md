@@ -4,7 +4,7 @@
 
 Select Streamable HTTP in your MCP client and enter the full HTTPS MCP endpoint supplied to you, including `/mcp`. Use the client's sign-in flow when prompted. Do not use `LUCY_MEMORY_BASE_URL` or forward your stdio token to this endpoint.
 
-MCP clients send JSON-RPC messages with `POST /mcp`, `Content-Type: application/json`, and `Accept: application/json, text/event-stream`. After initialization, check that `tools/list` returns the [three Lucy tools](tool-reference.md).
+MCP clients send JSON-RPC messages with `POST /mcp`, `Content-Type: application/json`, and `Accept: application/json, text/event-stream`. After initialization, check that `tools/list` returns the [four Lucy tools](tool-reference.md).
 
 ## Lucy API base URL
 
@@ -41,6 +41,23 @@ The machine-readable contract is:
 [`../contracts/agent-memory-api.contract.json`](../contracts/agent-memory-api.contract.json)
 
 The HTTP layer uses the same schemas and lifecycle described in [Tool reference](tool-reference.md).
+
+### Recent files and memories
+
+`memory_list_recent` requires `memory:read` and sends a GET with no body:
+
+```http
+GET /api/lucy/agent-memory/v1/recent?limit=10&types=file,memory&scope_kind=project&scope_id=project_abc
+```
+
+Only these query parameters are accepted, each at most once:
+
+- `limit`: decimal integer 1-20 without leading zeros (default `10`).
+- `types`: `file`, `memory`, or `file,memory` (default), without spaces.
+- `scope_kind`: `user` (default), `workspace`, or `project`.
+- `scope_id`: required for `project` and forbidden otherwise.
+
+Unknown or repeated parameters return `400 invalid_request`. A successful response is `200 OK` with at most 65536 UTF-8 bytes.
 
 ## Error envelope
 
@@ -85,7 +102,7 @@ The built-in HTTP transport retries only `memory_propose` on:
 - 503
 - 504
 
-`memory_recall` and `memory_proposal_status` do not auto-retry those statuses. Repeating either call after a lost response may consume another credit.
+`memory_recall`, `memory_list_recent`, and `memory_proposal_status` do not auto-retry those statuses.
 
 Propose retry is safe because the proposal `idempotency_key` is sent as `Idempotency-Key`.
 

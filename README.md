@@ -11,11 +11,12 @@ Use it when you want to:
 
 ## Tools and authority
 
-The server exposes exactly three tools:
+The server exposes exactly four tools:
 
 | Tool | What it does | Required permission |
 |---|---|---|
 | `memory_recall` | Returns approved, active memory that matches a query and scope | `memory:read` |
+| `memory_list_recent` | Lists recently updated files and memories in one scope, without a query | `memory:read` |
 | `memory_propose` | Proposes to create, replace, forget, or revoke a memory | `memory:propose` |
 | `memory_proposal_status` | Returns the current state and approved result of a proposal | `memory:read` |
 
@@ -87,7 +88,7 @@ Configure your host to launch the source entry point and inject the Lucy token t
 }
 ```
 
-Restart the host after changing its MCP configuration, then confirm that it discovers exactly the three tools listed above. Host-specific examples are in [Client setup](docs/clients.md).
+Restart the host after changing its MCP configuration, then confirm that it discovers exactly the four tools listed above. Host-specific examples are in [Client setup](docs/clients.md).
 
 ## Stdio configuration
 
@@ -106,7 +107,7 @@ Set exactly one of `LUCY_MEMORY_BASE_URL` and `LUCY_MEMORY_TRANSPORT_MODULE`. A 
 
 The built-in HTTP transport automatically retries only `memory_propose`, and only for HTTP 429, 502, 503, or 504 responses. The default is at most two retries. Each retry preserves the original payload and idempotency key, and a valid `Retry-After` value is honored up to 60 seconds.
 
-Recall and proposal-status calls are never automatically retried. Repeating a call after a lost response may consume another credit. Poll proposal status with a caller-defined limit and bounded backoff, and stop when the proposal reaches `approved`, `rejected`, `expired`, or `superseded`.
+Read-only calls are never automatically retried. Repeating a call after a lost response may consume another credit. Poll proposal status with a caller-defined limit and bounded backoff, and stop when the proposal reaches `approved`, `rejected`, `expired`, or `superseded`.
 
 If a proposal response is lost, retry only the same logical proposal with the same payload and idempotency key. A changed payload needs a new key. `insufficient_credits` requires account action; for `billing_unavailable`, follow the same operation-specific retry rules.
 
@@ -179,7 +180,7 @@ Read the [security model and reporting guidance](docs/security.md) before connec
 
 The machine-readable contract is in [contracts/agent-memory-api.contract.json](contracts/agent-memory-api.contract.json), with public schemas under [schemas/](schemas/).
 
-Setup has two independent success criteria: **MCP connected** (the host discovers and can call Lucy's three tools) and **memory-first behavior installed** (the host loads the canonical skill above). See [Client setup](docs/clients.md#verify-setup) to verify both.
+Setup has two independent success criteria: **MCP connected** (the host discovers and can call Lucy's four tools) and **memory-first behavior installed** (the host loads the canonical skill above). See [Client setup](docs/clients.md#verify-setup) to verify both.
 
 For GitHub Copilot, install the packaged skill in your repository with:
 

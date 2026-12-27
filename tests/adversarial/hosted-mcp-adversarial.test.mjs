@@ -90,7 +90,7 @@ test('hosted MCP adversarial acceptance suite', async (t) => {
     await assert.rejects(target.listTools(short), /unauthenticated/);
   });
 
-  await acceptance('tools/list exposes exactly the frozen three-tool surface', async () => {
+  await acceptance('tools/list exposes exactly the frozen four-tool surface', async () => {
     const listed = await target.listTools(clientA);
     assert.deepEqual(listed.tools.map(({ name }) => name), [...LUCY_MEMORY_TOOL_NAMES]);
   });

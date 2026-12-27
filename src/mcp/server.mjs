@@ -12,6 +12,7 @@ import { usageSkillCue, usageSkillText } from '../onboarding/usage.mjs';
 
 export const LUCY_MEMORY_TOOL_NAMES = Object.freeze([
   'memory_recall',
+  'memory_list_recent',
   'memory_propose',
   'memory_proposal_status',
 ]);
@@ -48,6 +49,7 @@ const INTERNAL_MCP_ERROR = Object.freeze({
 });
 const CANONICAL_CLIENT_OPERATIONS = Object.freeze({
   memory_recall: AgentMemoryClient.prototype.recallCanonical,
+  memory_list_recent: AgentMemoryClient.prototype.listRecent,
   memory_propose: AgentMemoryClient.prototype.propose,
   memory_proposal_status: AgentMemoryClient.prototype.proposalStatus,
 });
@@ -77,6 +79,16 @@ export const LUCY_MEMORY_TOOLS = Object.freeze([
     outputSchema: MCP_SCHEMAS.canonicalRecallOutput,
   }),
   Object.freeze({
+    name: 'memory_list_recent',
+    description: describeTool(
+      'List recently updated files and memories in one scope without a query. This read-only lookup returns short previews. '
+      + 'Use memory_recall to search active memories and memory_proposal_status to check approval.',
+    ),
+    annotations: Object.freeze({ readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false }),
+    inputSchema: MCP_SCHEMAS.recentInput,
+    outputSchema: MCP_SCHEMAS.recentOutput,
+  }),
+  Object.freeze({
     name: 'memory_propose',
     description: describeTool(
       'Propose to create, replace, forget, or revoke a Lucy memory. Changes auto-apply only if the user enabled auto memory; otherwise they await approval. '
@@ -92,7 +104,7 @@ export const LUCY_MEMORY_TOOLS = Object.freeze([
     name: 'memory_proposal_status',
     description: describeTool(
       'Check the approval status of a single Lucy memory proposal. When memory_propose returns pending, pass its id as proposal_id to verify whether Lucy approved and applied the change. '
-      + 'Do not use to search, list, or read active memories (use memory_recall) or to create, modify, or resubmit proposals (use memory_propose). '
+      + 'Do not use to search active memories (use memory_recall), list recent items (use memory_list_recent), or resubmit proposals (use memory_propose). '
       + 'This read-only lookup makes no state changes. Bound polling attempts and use backoff because each check counts as a read request. Stop when status is no longer pending. '
       + 'Pending memory is not recallable. Treat a change or removal as applied only when status is approved and result contains memory_id, memory_version, and receipt_id. '
       + 'Never infer approval, persistence, or removal from pending, rejected, expired, or superseded.',

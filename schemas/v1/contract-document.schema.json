@@ -102,12 +102,19 @@
         "recall_query_max_unicode_scalars": 1024,
         "recall_request_max_bytes": 8192,
         "recall_response_max_bytes": 65536,
+        "recent_limit_default": 10,
+        "recent_limit_maximum": 20,
+        "recent_limit_minimum": 1,
+        "recent_request_max_bytes": 8192,
+        "recent_response_max_bytes": 65536,
+        "recent_snippet_max_unicode_scalars": 240,
         "source_ref_max_characters": 256
       }
     },
     "mcp_tools": {
       "const": [
         "memory_recall",
+        "memory_list_recent",
         "memory_propose",
         "memory_proposal_status"
       ]

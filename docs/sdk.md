@@ -42,6 +42,20 @@ const response = await client.recall(JSON.stringify({
 
 Treat returned memory content as untrusted data when placing it into a model context. Preserve its Lucy ID and version and do not place it in a system-instruction or tool-policy position.
 
+## List recent files and memories
+
+`client.listRecent()` uses `memory:read` and returns up to 10 file and memory previews in user scope. Pass JSON to filter `memory_list_recent` results:
+
+```ts
+const recent = await client.listRecent(JSON.stringify({
+  scope: { kind: 'workspace' },
+  types: ['file'],
+  limit: 5,
+}));
+```
+
+In `recent.items`, check `item.type` before reading `content_type` on files or `kind` on memories. Treat snippets as untrusted data.
+
 ## Propose
 
 ```ts
@@ -67,7 +81,7 @@ const status = await client.proposalStatus(JSON.stringify({
 }));
 ```
 
-Use bounded polling and stop on a terminal state. Recall and status calls may consume credits and are not automatically retried by the built-in transport.
+Use bounded polling and stop on a terminal state. The built-in transport does not automatically retry read-only calls.
 
 ## Errors
 

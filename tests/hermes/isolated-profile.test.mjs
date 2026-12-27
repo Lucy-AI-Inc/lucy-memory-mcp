@@ -32,7 +32,7 @@ async function withClient(artifact, env, fn) {
   }
 }
 
-test('isolated Hermes profile: installed closure launches 3 tools with a mock Lucy API', {
+test('isolated Hermes profile: installed closure launches 4 tools with a mock Lucy API', {
   skip: process.platform !== 'linux',
 }, async () => {
   const dir = mkdtempSync(join(tmpdir(), 'lucy-hermes-profile-'));
@@ -62,6 +62,7 @@ test('isolated Hermes profile: installed closure launches 3 tools with a mock Lu
       const listed = await client.listTools();
       assert.deepEqual(listed.tools.map((tool) => tool.name), [
         'memory_recall',
+        'memory_list_recent',
         'memory_propose',
         'memory_proposal_status',
       ]);

@@ -30,6 +30,7 @@ test("frozen contract exposes only the approved v0.1 surface", async () => {
   assert.deepEqual(contract.public_permissions, ["memory:read", "memory:propose"]);
   assert.deepEqual(contract.mcp_tools, [
     "memory_recall",
+    "memory_list_recent",
     "memory_propose",
     "memory_proposal_status",
   ]);
@@ -113,6 +114,11 @@ test("fixture manifest covers every required AM-01 contract case", async () => {
     "receipt-forgotten",
     "receipt-superseding",
     "recall-scope-mismatch",
+    "recent-request",
+    "recent-response",
+    "recent-duplicate-types",
+    "recent-scope-mismatch",
+    "recent-type-mismatch",
     "replace-scope-order-insensitive",
     "error-unauthenticated",
     "error-forbidden",
@@ -205,6 +211,8 @@ test("all public schemas compile under JSON Schema 2020-12", async () => {
       "recall-request.schema.json",
       "recall-response.schema.json",
       "receipt.schema.json",
+      "recent-request.schema.json",
+      "recent-response.schema.json",
       "replace-proposal-request.schema.json",
       "replace-transition.schema.json",
       "scope.schema.json"
@@ -270,6 +278,31 @@ test("recall schemas agree on optional cursors and closed query expansion metada
     { normalized_terms: ["a", "a"] }, { normalized_terms: [1] }, { match_mode: "other" }, { extra: true },
   ]) {
     assert.equal(validateResponse({ ...response, query_expansion: { ...expansion, ...invalid } }), false);
+  }
+});
+
+test("recent schemas bound filters and discriminate closed file and memory previews", async () => {
+  const { ajv } = await compilePublicSchemas();
+  const request = ajv.getSchema(`${SCHEMA_BASE}recent-request.schema.json`);
+  const response = ajv.getSchema(`${SCHEMA_BASE}recent-response.schema.json`);
+  assert.equal(request({}), true);
+  assert.equal(request({ limit: 20, types: ["memory", "file"], scope: { kind: "project", id: "project_abc" } }), true);
+  for (const invalid of [
+    { limit: 0 }, { limit: 21 }, { limit: 1.5 }, { types: [] }, { types: ["other"] }, { scope: { kind: "project" } },
+    { cursor: "x" }, { since: "x" }, { until: "x" }, { scope_kind: "user" },
+  ]) assert.equal(request(invalid), false);
+  const body = await loadJson("fixtures/v1/positive/recent-response.json");
+  const [file, memory] = body.items;
+  assert.equal(response({ ...body, items: Array(20).fill(file) }), true);
+  assert.equal(response({ ...body, items: Array(21).fill(file) }), false);
+  assert.equal(response({ ...body, types: ["memory", "file"] }), false);
+  for (const item of [file, memory]) {
+    for (const key of Object.keys(item)) {
+      const { [key]: omitted, ...incomplete } = item;
+      assert.equal(response({ ...body, items: [incomplete] }), false);
+    }
+    const mixed = { ...item, kind: memory.kind, content_type: file.content_type };
+    assert.equal(response({ ...body, items: [mixed] }), false);
   }
 });
 

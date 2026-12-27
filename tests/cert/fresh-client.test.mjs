@@ -24,9 +24,10 @@ import { tmpdir } from 'node:os';
 const root = join(dirname(fileURLToPath(import.meta.url)), '../..');
 const USER = { kind: 'user' };
 
-test('fresh client: manifest, 3 tools, no private prompt, selective recall', () => {
+test('fresh client: manifest, 4 tools, no private prompt, selective recall', () => {
   const manifest = publicManifest();
   assert.deepEqual(manifest.tools, [...LUCY_MEMORY_TOOL_NAMES]);
+  assert.ok(manifest.http.includes('GET /api/lucy/agent-memory/v1/recent'));
   assert.deepEqual(manifest.permissions, ['memory:read', 'memory:propose']);
   const instructions = usageSkillText();
   assert.equal(instructions, readFileSync(join(root, '.github/skills/lucy-memory-first/SKILL.md'), 'utf8'));
@@ -112,7 +113,7 @@ test('fresh client: usage skill pins governed memory behaviors and safety', () =
     /cannot be resolved safely, do not create a duplicate: tell the user/,
     /On any rejection or conflict, re-recall once; never create a duplicate or blindly retry/,
     /If the recalled rule wins, skip the new proposal\. If the new rule wins, safely replace the recalled memory using a qualifying approved proposal-status result for its current identity and version/,
-    /Use exactly these three tools: `memory_recall`, `memory_propose`, and `memory_proposal_status`\./,
+    /Use exactly these four tools: `memory_recall`, `memory_list_recent`, `memory_propose`, and `memory_proposal_status`\./,
   ]) assert.match(instructions, expected);
   assert.doesNotMatch(instructions, /Use a recalled candidate|`record_id` matches `\^mem_|canonical recall's `record_id`.*candidates|(?:use|map) recall(?:ed)? `record_id` (?:as|->) `memory_id`/i);
 });
@@ -249,7 +250,7 @@ test('fresh client: status identity, approved-status replacement, fail-closed co
   assert.equal(unchangedOther.results[0].version, 1);
 });
 
-test('client configs expose only the 3-tool lucy command', () => {
+test('client configs expose only the 4-tool lucy command', () => {
   for (const name of ['generic.mcp.json', 'claude.json', 'cursor.json', 'vscode.json', 'openclaw.json']) {
     const text = readFileSync(join(root, 'src/clients', name), 'utf8');
     assert.match(text, /lucy-memory-mcp/);

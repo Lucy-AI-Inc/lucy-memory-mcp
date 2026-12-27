@@ -8,6 +8,7 @@ export const MEMORY_KINDS = Object.freeze(['fact', 'preference', 'decision', 'ru
 export const MEMORY_LIFECYCLES = Object.freeze(['active', 'superseded', 'revoked', 'forgotten']);
 export const PROPOSAL_LIFECYCLES = Object.freeze(['pending', 'approved', 'rejected', 'expired', 'superseded']);
 export const SCOPE_KINDS = Object.freeze(['user', 'workspace', 'project']);
+const RECENT_TYPES = Object.freeze(['file', 'memory']);
 const registry = await compilePublicSchemas();
 const schema = (name) => registry.ajv.getSchema(`${SCHEMA_BASE}${name}.schema.json`);
 const KEY = /^[a-z](?:[a-z0-9]|[._-](?=[a-z0-9])){0,127}$/;
@@ -29,7 +30,7 @@ function object(value, label) {
   if (!plain(value)) throw new ValidationFailureError(`${label} must be a plain object.`);
 }
 function allowed(value, keys, label) {
-  const extra = Object.getOwnPropertyNames(value).filter((key) => !keys.has(key));
+  const extra = Reflect.ownKeys(value).filter((key) => !keys.has(key)).map(String);
   if (extra.length) throw new ValidationFailureError(`${label} contains unsupported fields: ${extra.sort().join(', ')}.`);
 }
 function noAuthority(value, path = 'request', seen = new Set()) {
@@ -53,10 +54,16 @@ function bounded(value, label, { min = 1, max, bytes } = {}) {
 }
 function unique(value, label, max, validate) {
   if (!Array.isArray(value) || value.length < 1 || value.length > max) throw new ValidationFailureError(`${label} must contain 1 to ${max} items.`);
-  value.forEach(validate);
+  for (let i = 0; i < value.length; i++) {
+    if (!isOwnEnumerable(value, i)) throw new ValidationFailureError(`${label} must contain only own enumerable items.`);
+    validate(value[i]);
+  }
   if (new Set(value).size !== value.length) throw new ValidationFailureError(`${label} must contain unique items.`);
 }
 function matchesScope(left, right) { return left?.kind === right?.kind && left?.id === right?.id; }
+function hasExactFields(value, fields) {
+  return plain(value) && Reflect.ownKeys(value).length === fields.length && fields.every((key) => isOwnEnumerable(value, key));
+}
 function malformedUnlessValid(name, value, label, ErrorType = MalformedResponseError) {
   const validate = schema(name);
   if (!validate(value)) {
@@ -67,8 +74,8 @@ function malformedUnlessValid(name, value, label, ErrorType = MalformedResponseE
 
 export function validateScope(scope) {
   if (!plain(scope) || !SCOPE_KINDS.includes(scope.kind)) throw new InvalidScopeError('scope.kind must be user, workspace, or project.');
-  const keys = scope.kind === 'project' ? new Set(['kind', 'id']) : new Set(['kind']);
-  if (Object.keys(scope).length !== keys.size || Object.keys(scope).some((key) => !keys.has(key))) throw new InvalidScopeError(`${scope.kind} scope contains invalid fields.`);
+  const keys = scope.kind === 'project' ? ['kind', 'id'] : ['kind'];
+  if (!hasExactFields(scope, keys)) throw new InvalidScopeError(`${scope.kind} scope contains invalid fields.`);
   if (scope.kind === 'project' && (typeof scope.id !== 'string' || scope.id.length > 128 || !PROJECT.test(scope.id))) throw new InvalidScopeError('project scope requires a valid project_ id.');
   return scope;
 }
@@ -80,17 +87,19 @@ export function validateKind(kind) {
   if (!MEMORY_KINDS.includes(kind)) throw new InvalidKindError(`kind must be one of: ${MEMORY_KINDS.join(', ')}.`);
   return kind;
 }
-export function validateRecallRequest(request) {
-  object(request, 'recall request'); noAuthority(request);
-  const fields = new Set(['query', 'scope', 'keys', 'kinds', 'limit', 'cursor', 'include_scores', 'include_identity', 'include_query_expansion']);
-  allowed(request, fields, 'recall request');
+function validateReadRequest(request, fields, label) {
+  object(request, label); noAuthority(request); allowed(request, fields, label);
   for (const field of fields) {
     if (field in request && !isOwnEnumerable(request, field)) throw new ValidationFailureError(`${field} must be an own enumerable property.`);
   }
+  if (Object.hasOwn(request, 'limit') && (!Number.isInteger(request.limit) || request.limit < 1 || request.limit > 20)) throw new ValidationFailureError('limit must be an integer between 1 and 20.');
+}
+export function validateRecallRequest(request) {
+  const fields = new Set(['query', 'scope', 'keys', 'kinds', 'limit', 'cursor', 'include_scores', 'include_identity', 'include_query_expansion']);
+  validateReadRequest(request, fields, 'recall request');
   bounded(request.query, 'query', { max: 1024 }); validateScope(request.scope);
   if (Object.hasOwn(request, 'keys')) unique(request.keys, 'keys', 20, validateKey);
   if (Object.hasOwn(request, 'kinds')) unique(request.kinds, 'kinds', MEMORY_KINDS.length, validateKind);
-  if (Object.hasOwn(request, 'limit') && (!Number.isInteger(request.limit) || request.limit < 1 || request.limit > 20)) throw new ValidationFailureError('limit must be an integer between 1 and 20.');
   if (Object.hasOwn(request, 'cursor') && (typeof request.cursor !== 'string' || request.cursor.length > 256 || !/^[A-Za-z0-9_-]+$/.test(request.cursor))) {
     throw new ValidationFailureError('cursor must contain 1 to 256 letters, digits, underscores or hyphens.');
   }
@@ -155,6 +164,19 @@ export function toRecallRequestDto(request) {
   }
   return frozenRecord(entries);
 }
+export function toRecentRequestDto(request) {
+  validateReadRequest(request, new Set(['scope', 'types', 'limit']), 'recent request');
+  const scope = Object.hasOwn(request, 'scope') ? validateScope(request.scope) : { kind: 'user' };
+  const types = Object.hasOwn(request, 'types') ? request.types : RECENT_TYPES;
+  unique(types, 'types', RECENT_TYPES.length, (type) => {
+    if (!RECENT_TYPES.includes(type)) throw new ValidationFailureError('types must contain only file or memory.');
+  });
+  return frozenRecord([
+    ['scope', scopeDto(scope)],
+    ['types', types.length === 2 ? RECENT_TYPES : frozenList(types)],
+    ['limit', request.limit ?? 10],
+  ]);
+}
 export function toProposalRequestDto(request) {
   validateProposalRequest(request);
   const entries = [['operation', request.operation], ['key', request.key], ['scope', scopeDto(request.scope)],
@@ -175,8 +197,7 @@ export function validateRecallOptions(value, request) {
   if (request && isOwnEnumerable(request, 'include_query_expansion') && request.include_query_expansion === true) {
     const expansion = isOwnEnumerable(value, 'query_expansion') ? value.query_expansion : undefined;
     const fields = ['original_query', 'normalized_terms', 'match_mode'];
-    if (!plain(expansion) || Reflect.ownKeys(expansion).length !== fields.length
-      || !fields.every((key) => isOwnEnumerable(expansion, key)) || expansion.original_query !== request.query) {
+    if (!hasExactFields(expansion, fields) || expansion.original_query !== request.query) {
       throw new MalformedResponseError('Recall response requires query_expansion matching the original query.');
     }
     if (new Set(expansion.normalized_terms).size !== expansion.normalized_terms.length) {
@@ -211,6 +232,25 @@ export function validateRecallResponse(value, request) {
       || (memory.memory_id !== undefined && memory.memory_id !== memory.id)
       || memory.key !== receipt.key || memory.kind !== receipt.kind || !matchesScope(memory.scope, receipt.scope) || memory.status !== receipt.lifecycle) {
       throw new MalformedResponseError('recall response violates scope or receipt integrity.');
+    }
+  }
+  return value;
+}
+export function validateRecentResponse(value, request = {}) {
+  malformedUnlessValid('recent-response', value, 'recent response');
+  const { scope, types, limit } = toRecentRequestDto(request);
+  const { required, properties } = schema('recent-response').schema;
+  const scopeKeys = Object.keys(scope);
+  if (!hasExactFields(value, required) || !hasExactFields(value.scope, scopeKeys) || !matchesScope(value.scope, scope)
+    || value.types.length !== types.length || types.some((type, i) => !isOwnEnumerable(value.types, i) || value.types[i] !== type)
+    || value.items.length > limit) {
+    throw new MalformedResponseError('Recent response does not match the requested scope, types or limit.');
+  }
+  for (const [i, item] of value.items.entries()) {
+    const variant = properties.items.items.oneOf.find((branch) => branch.properties.type.const === item.type);
+    if (!isOwnEnumerable(value.items, i) || !hasExactFields(item, variant.required) || !hasExactFields(item.scope, scopeKeys)
+      || !value.types.includes(item.type) || !matchesScope(item.scope, scope) || !item.snippet.isWellFormed()) {
+      throw new MalformedResponseError('Recent item has an invalid type, scope or snippet.');
     }
   }
   return value;

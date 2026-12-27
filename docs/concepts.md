@@ -17,6 +17,7 @@ The MCP server validates requests and sends them to the Lucy API.
 | Tool | Permission | Purpose |
 |---|---|---|
 | `memory_recall` | `memory:read` | Recall approved active memory |
+| `memory_list_recent` | `memory:read` | Preview recently updated files and memories |
 | `memory_propose` | `memory:propose` | Request create, replace, forget, or revoke |
 | `memory_proposal_status` | `memory:read` | Read a proposal's current state |
 

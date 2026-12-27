@@ -344,7 +344,96 @@ for (const [name, validate, body] of [
   });
 }
 
-test('propose and proposal-status expose only the three frozen operations', async () => {
+test('listRecent defaults to both types in user scope and canonicalizes the requested order', async () => {
+  const body = fixture('positive/recent-response');
+  const wire = capture(body);
+  const client = makeClient(wire.transport, { permissions: ['memory:read'] });
+  assert.deepEqual(await client.listRecent(), body);
+  assert.equal(wire.calls[0].operation, 'recent');
+  assert.deepEqual(JSON.parse(wire.calls[0].payload), { scope: USER, types: ['file', 'memory'], limit: 10 });
+  const request = fixture('positive/recent-request');
+  assert.deepEqual(await client.listRecent(requestJson(request)), body);
+  assert.deepEqual(JSON.parse(wire.calls[1].payload), { ...request, types: body.types });
+  const dto = api.toRecentRequestDto(request);
+  assert.ok([dto, dto.types, dto.scope].every(Object.isFrozen));
+  assert.deepEqual(request.types, ['memory', 'file']);
+});
+
+test('listRecent rejects invalid filters, scope, size and missing read access before transport', async () => {
+  const wire = capture(null);
+  const client = makeClient(wire.transport);
+  await assert.rejects(makeClient(wire.transport, { permissions: ['memory:propose'] }).listRecent(), AuthorizationFailureError);
+  for (const invalid of [{}, 'null', '[]', '{', '{}'.padEnd(8193)]) {
+    await assert.rejects(client.listRecent(invalid), ValidationFailureError);
+  }
+  for (const invalid of [
+    ...[0, 21, 1.5, '1', null, false].map((limit) => ({ limit })),
+    ...[[], ['file', 'file'], ['memory', 'memory'], ['file', 'memory', 'file'], ['other'], 'file', null].map((types) => ({ types })),
+    { cursor: 'a' }, { since: 'today' }, { until: 'today' }, { scope_kind: 'user' }, { scope_id: 'project_abc' }, { tenant_id: 'x' },
+  ]) await assert.rejects(client.listRecent(requestJson(invalid)), ValidationFailureError);
+  for (const scope of [null, 'user', { kind: 'project' }, { kind: 'project', id: 'bad' }, { ...USER, id: 'project_abc' }]) {
+    await assert.rejects(client.listRecent(requestJson({ scope })), InvalidScopeError);
+  }
+  assert.equal(wire.calls.length, 0);
+});
+
+test('recent filters must be defined own enumerable properties', () => {
+  for (const [field, value] of Object.entries(fixture('positive/recent-request'))) {
+    assert.throws(() => api.toRecentRequestDto(Object.create({ [field]: value })), ValidationFailureError);
+    assert.throws(() => api.toRecentRequestDto(Object.defineProperty({}, field, { value })), ValidationFailureError);
+    assert.throws(() => api.toRecentRequestDto({ [field]: undefined }), field === 'scope' ? InvalidScopeError : ValidationFailureError);
+  }
+  assert.throws(() => api.toRecentRequestDto({ types: Array(1) }), ValidationFailureError);
+  assert.throws(() => api.toRecentRequestDto({ scope: Object.create(USER) }), InvalidScopeError);
+});
+
+test('recent responses enforce the requested limit, scope and item types', async () => {
+  const body = fixture('positive/recent-response');
+  const [file, memory] = body.items;
+  for (const [scope, item, limit] of [[{ kind: 'workspace' }, file, 1], [{ kind: 'project', id: 'project_abc' }, memory, 20]]) {
+    const request = { scope, types: [item.type], limit };
+    const filtered = { ...body, scope, types: request.types, items: Array(limit).fill({ ...item, scope }) };
+    assert.deepEqual(await makeClient(capture(filtered).transport).listRecent(requestJson(request)), filtered);
+    assert.throws(() => api.validateRecentResponse({ ...filtered, items: [item] }, request), MalformedResponseError);
+    assert.throws(() => api.validateRecentResponse(filtered, { ...request, types: body.types }), MalformedResponseError);
+    assert.throws(() => api.validateRecentResponse(filtered, { ...request, scope: { kind: 'project', id: 'project_other' } }), MalformedResponseError);
+  }
+  assert.throws(() => api.validateRecentResponse({ ...body, items: Array(11).fill(file) }), MalformedResponseError);
+  assert.throws(() => api.validateRecentResponse(body, { limit: 1 }), MalformedResponseError);
+  for (const name of ['recent-type-mismatch', 'recent-scope-mismatch']) {
+    const invalid = fixture(`negative/${name}`);
+    await assert.rejects(makeClient(capture(invalid).transport).listRecent('{"types":["file"]}'), MalformedResponseError);
+  }
+});
+
+test('recent previews allow 240 Unicode code points and non-RFC3339 update times but reject malformed fields', () => {
+  const body = fixture('positive/recent-response');
+  const snippet = '\u{1F600}'.repeat(240);
+  for (const item of body.items) {
+    const validate = (entry) => api.validateRecentResponse({ ...body, items: [entry] });
+    validate({ ...item, snippet, title: '' });
+    const { id, ...rest } = item;
+    assert.throws(() => validate(Object.assign(Object.create({ id }), rest)), MalformedResponseError);
+    assert.throws(() => validate(Object.defineProperty(rest, 'id', { value: id })), MalformedResponseError);
+    for (const fields of [
+      { id: '' }, { title: null }, { snippet: `${snippet}a` }, { snippet: '\uD800' }, { updated_at: '' },
+      { kind: '' }, { content_type: '' }, { extra: true },
+    ]) assert.throws(() => validate({ ...item, ...fields }), MalformedResponseError);
+  }
+  for (const fields of [
+    { schema_version: '2' }, { request_id: 'bad' }, { request_id: `req_${'a'.repeat(253)}` }, { as_of: 'today' },
+    { types: ['memory', 'file'] }, { types: ['memory', 'memory'] }, { types: [] }, { extra: true }, { items: null },
+  ]) assert.throws(() => api.validateRecentResponse({ ...body, ...fields }), MalformedResponseError);
+});
+
+test('listRecent enforces the 65536-byte transport response limit', async () => {
+  const body = fixture('positive/recent-response');
+  const client = (byteLength) => makeClient(async () => reply(body, 200, { byteLength }));
+  assert.deepEqual(await client(65536).listRecent(), body);
+  await assert.rejects(client(65537).listRecent(), MalformedResponseError);
+});
+
+test('propose and proposal-status use their frozen operations', async () => {
   const pending = fixture('positive/proposal-pending');
   const wire = capture(pending, 202);
   const client = makeClient(wire.transport);
@@ -684,7 +773,7 @@ test('serialization is deterministic and rejects unsupported values', () => {
 
 test('public surface has no direct write, approval, delete, restore, resolver, or local fallback', () => {
   const prohibited = /write|approve|reject|delete|restore|resolve|local|fallback/i;
-  assert.deepEqual(Object.getOwnPropertyNames(AgentMemoryClient.prototype).sort(), ['constructor', 'proposalStatus', 'propose', 'recall', 'recallCanonical']);
+  assert.deepEqual(Object.getOwnPropertyNames(AgentMemoryClient.prototype).sort(), ['constructor', 'listRecent', 'proposalStatus', 'propose', 'recall', 'recallCanonical']);
   assert.deepEqual(Object.keys(api).filter((name) => prohibited.test(name)), []);
   const sources = ['client.mjs', 'index.mjs', 'validation.mjs'].map((name) => readFileSync(new URL(`../../src/client/${name}`, import.meta.url), 'utf8')).join('\n');
   assert.doesNotMatch(sources, /node:fs|localStorage|indexedDB|memory:write|memory:approve|memory:delete|memory:restore/);

@@ -2,7 +2,7 @@ import type { AgentMemoryClient, PublicPermission } from '../client/index.js';
 import type { LucyMemoryToolName } from './index.js';
 
 export type HostedMcpScope = 'memory:read' | 'memory:propose';
-export type HostedMcpOperation = 'memory_recall' | 'memory_propose' | 'memory_proposal_status';
+export type HostedMcpOperation = LucyMemoryToolName;
 
 export interface HostedMcpAuthContext {
   readonly subject: string;

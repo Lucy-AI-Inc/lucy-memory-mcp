@@ -4,6 +4,7 @@ import { AgentMemoryClient } from '../client/client.mjs';
 
 export const HOSTED_MCP_OPERATION_SCOPES = Object.freeze({
   memory_recall: 'memory:read',
+  memory_list_recent: 'memory:read',
   memory_proposal_status: 'memory:read',
   memory_propose: 'memory:propose',
 });

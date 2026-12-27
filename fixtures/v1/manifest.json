@@ -137,6 +137,7 @@
         "params": {
           "allowedValue": [
             "memory_recall",
+            "memory_list_recent",
             "memory_propose",
             "memory_proposal_status"
           ]
@@ -170,6 +171,7 @@
         "params": {
           "allowedValue": [
             "memory_recall",
+            "memory_list_recent",
             "memory_propose",
             "memory_proposal_status"
           ]
@@ -538,6 +540,51 @@
       "file": "fixtures/v1/negative/recall-scope-mismatch.json",
       "id": "recall-scope-mismatch",
       "schema": "https://schemas.trylucy.ai/agent-memory/v1/recall-response.schema.json",
+      "valid": false
+    },
+    {
+      "file": "fixtures/v1/positive/recent-request.json",
+      "id": "recent-request",
+      "schema": "https://schemas.trylucy.ai/agent-memory/v1/recent-request.schema.json",
+      "valid": true
+    },
+    {
+      "file": "fixtures/v1/positive/recent-response.json",
+      "id": "recent-response",
+      "schema": "https://schemas.trylucy.ai/agent-memory/v1/recent-response.schema.json",
+      "valid": true
+    },
+    {
+      "expected_error": {
+        "instance_path": "/types",
+        "keyword": "uniqueItems",
+        "params": { "i": 1, "j": 0 }
+      },
+      "file": "fixtures/v1/negative/recent-duplicate-types.json",
+      "id": "recent-duplicate-types",
+      "schema": "https://schemas.trylucy.ai/agent-memory/v1/recent-request.schema.json",
+      "valid": false
+    },
+    {
+      "expected_error": {
+        "instance_path": "/items/0/scope",
+        "keyword": "recentScope",
+        "params": {}
+      },
+      "file": "fixtures/v1/negative/recent-scope-mismatch.json",
+      "id": "recent-scope-mismatch",
+      "schema": "https://schemas.trylucy.ai/agent-memory/v1/recent-response.schema.json",
+      "valid": false
+    },
+    {
+      "expected_error": {
+        "instance_path": "/items/0/type",
+        "keyword": "recentType",
+        "params": {}
+      },
+      "file": "fixtures/v1/negative/recent-type-mismatch.json",
+      "id": "recent-type-mismatch",
+      "schema": "https://schemas.trylucy.ai/agent-memory/v1/recent-response.schema.json",
       "valid": false
     },
     {

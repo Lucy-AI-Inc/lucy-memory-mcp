@@ -48,7 +48,7 @@ The installer verifies tracked package bytes against the pinned Git commit, crea
 
 ## Verify both setup layers
 
-1. **MCP connected:** confirm Hermes discovers exactly `memory_recall`, `memory_propose`, and `memory_proposal_status`, then run a safe recall.
+1. **MCP connected:** confirm Hermes discovers exactly `memory_recall`, `memory_list_recent`, `memory_propose`, and `memory_proposal_status`, then run a safe recall.
 2. **Memory-first behavior installed:** confirm Hermes loaded the canonical skill from MCP `instructions` or its native skills mechanism, then verify it describes selective recall and that pending proposals are not saved.
 
 These checks are independent. A valid YAML entry does not prove the behavior guidance was loaded.

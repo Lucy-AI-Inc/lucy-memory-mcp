@@ -105,6 +105,7 @@ test('hosted client exchanges validated identity and never passes the client bea
   assert.notEqual(upstreamCalls[0].init.headers.authorization, `Bearer ${CLIENT_TOKEN}`);
   assert.deepEqual(LUCY_MEMORY_TOOL_NAMES, [
     'memory_recall',
+    'memory_list_recent',
     'memory_propose',
     'memory_proposal_status',
   ]);

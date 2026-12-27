@@ -1,7 +1,7 @@
 import type { Server } from '@modelcontextprotocol/server';
 import type { AgentMemoryClient } from '../client/index.js';
 
-export type LucyMemoryToolName = 'memory_recall' | 'memory_propose' | 'memory_proposal_status';
+export type LucyMemoryToolName = 'memory_recall' | 'memory_list_recent' | 'memory_propose' | 'memory_proposal_status';
 export interface McpSafeError {
   code: string;
   message: string;

@@ -16,13 +16,12 @@ MCP host
 
 The server:
 
-- exposes `memory_recall`, `memory_propose`, and `memory_proposal_status`
+- exposes only `memory_recall`, `memory_list_recent`, `memory_propose`, and `memory_proposal_status`
 - validates tool input and output against the package schemas
-- advertises only the three supported memory tools
 - maps client failures to bounded, safe MCP errors
 - keeps stdout reserved for MCP protocol frames
 
-The stdio runtime supports MCP `2026-07-28` and compatibility with `2025-11-25`. Both protocol versions expose the same three tools.
+The stdio runtime supports MCP `2026-07-28` and compatibility with `2025-11-25`. Both protocol versions expose the same four tools.
 
 For Streamable HTTP, send MCP requests to `POST /mcp`. See [HTTP transport](http-api.md).
 
@@ -46,7 +45,7 @@ The built-in transport:
 - honors valid `Retry-After` values
 - streams responses with a size limit
 
-Recall and proposal-status requests are not automatically retried after ambiguous HTTP failures because each operation may consume Lucy credits.
+Read-only requests are not automatically retried after ambiguous HTTP failures.
 
 ### The Lucy API
 

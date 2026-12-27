@@ -1,0 +1,5 @@
+{
+  "limit": 2,
+  "scope": { "kind": "user" },
+  "types": ["memory", "file"]
+}

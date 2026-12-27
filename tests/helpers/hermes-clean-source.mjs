@@ -8,12 +8,13 @@ const REPOSITORY = 'https://github.com/Lucy-AI-Inc/lucy-memory-mcp.git';
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 let sourceRoot;
 
-/** A committed source fixture: tracked bytes come from HEAD; dependencies are copied locally. */
+/** Pin the package under test in a clean fixture, including uncommitted runtime changes. */
 export function cleanHermesSource() {
   if (sourceRoot) return join(sourceRoot, 'src/mcp/bin.mjs');
   sourceRoot = mkdtempSync(join(tmpdir(), 'lucy-hermes-clean-source-'));
-  execFileSync('sh', ['-c', 'git archive HEAD | tar -x -C "$1"', 'sh', sourceRoot], { cwd: root });
-  cpSync(join(root, 'node_modules'), join(sourceRoot, 'node_modules'), { recursive: true });
+  for (const path of ['src', 'schemas', 'contracts', 'scripts/lib', '.github/skills/lucy-memory-first', '.gitignore', 'package.json', 'package-lock.json', 'node_modules']) {
+    cpSync(join(root, path), join(sourceRoot, path), { recursive: true });
+  }
   execFileSync('git', ['init'], { cwd: sourceRoot, stdio: 'ignore' });
   execFileSync('git', ['config', 'user.email', 'test@example.test'], { cwd: sourceRoot });
   execFileSync('git', ['config', 'user.name', 'Hermes fixture'], { cwd: sourceRoot });

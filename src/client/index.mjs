@@ -27,6 +27,7 @@ export {
   MEMORY_LIFECYCLES,
   PROPOSAL_LIFECYCLES,
   SCOPE_KINDS,
+  toRecentRequestDto,
   validateKey,
   validateKind,
   validateProposalRequest,
@@ -34,6 +35,7 @@ export {
   validateProposalStatusRequest,
   validateRecallRequest,
   validateRecallResponse,
+  validateRecentResponse,
   validateScope,
 } from './validation.mjs';
 export { validateCanonicalRecallResponse } from './canonical-validation.mjs';
