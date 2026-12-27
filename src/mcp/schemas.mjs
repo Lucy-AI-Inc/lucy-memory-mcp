@@ -61,7 +61,7 @@ function publishScope(value) {
   if (!value || typeof value !== 'object') return value;
   if (value.$ref === '#/$defs/common/$defs/scope') {
     const scope = structuredClone(documents.get('common').$defs.scope);
-    for (const key of ['description', 'examples', 'title']) {
+    for (const key of ['default', 'description', 'examples', 'title']) {
       if (Object.hasOwn(value, key)) scope[key] = value[key];
     }
     return scope;
@@ -84,6 +84,7 @@ const proposalBranch = (name) => {
 };
 export const MCP_SCHEMAS = deepFreeze({
   recallInput: publishScope(bundled('recall-request')),
+  recentInput: publishScope(transform(documents.get('recent-request'), 'recent-request')),
   proposalInput: publishScope({
     title: 'Lucy memory proposal request',
     description: 'Choose one operation to propose creating, replacing, forgetting, or revoking a memory. Supply only the fields for that operation.',
@@ -99,14 +100,14 @@ export const MCP_SCHEMAS = deepFreeze({
     required: ['proposal_id'],
     properties: {
       proposal_id: {
-        $ref: '#/$defs/common/$defs/proposalId',
+        ...documents.get('common').$defs.proposalId,
         description: 'Pass the proposal id from memory_propose, not a memory_id or record_id.',
         examples: ['proposal_456'],
       },
     },
-    $defs: { common: transform(documents.get('common'), 'common') },
   },
   recallOutput: bundled('recall-response'),
+  recentOutput: publishScope(transform(documents.get('recent-response'), 'recent-response')),
   canonicalRecallOutput: CANONICAL_RECALL_OUTPUT,
   proposalOutput: bundled('proposal-status'),
 });

@@ -1,0 +1,73 @@
+{
+  "$id": "https://schemas.trylucy.ai/agent-memory/v1/recent-response.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Recent file and memory previews in the requested scope.",
+  "properties": {
+    "schema_version": { "const": "1", "description": "Response schema version." },
+    "request_id": {
+      "description": "Identifier for this request.",
+      "examples": ["req_abc"],
+      "maxLength": 256,
+      "pattern": "^req_[A-Za-z0-9_-]+$",
+      "type": "string"
+    },
+    "as_of": {
+      "description": "Time of the listing.",
+      "examples": ["2026-08-24T12:00:00Z"],
+      "format": "date-time",
+      "type": "string"
+    },
+    "scope": {
+      "$ref": "https://schemas.trylucy.ai/agent-memory/v1/common.schema.json#/$defs/scope",
+      "description": "Requested scope shared by every item."
+    },
+    "types": {
+      "description": "Requested types in canonical order, file before memory.",
+      "enum": [["file"], ["memory"], ["file", "memory"]],
+      "type": "array"
+    },
+    "items": {
+      "description": "Visible items, up to the requested limit.",
+      "items": {
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "description": "Recently updated file.",
+            "properties": {
+              "type": { "const": "file", "description": "File preview." },
+              "id": { "type": "string", "minLength": 1, "description": "File identifier." },
+              "title": { "type": "string", "description": "File title." },
+              "snippet": { "type": "string", "maxLength": 240, "description": "Short file preview." },
+              "updated_at": { "type": "string", "minLength": 1, "description": "Last update time as returned by Lucy." },
+              "content_type": { "type": "string", "minLength": 1, "description": "File content type." },
+              "scope": { "$ref": "https://schemas.trylucy.ai/agent-memory/v1/common.schema.json#/$defs/scope", "description": "File scope." }
+            },
+            "required": ["type", "id", "title", "snippet", "updated_at", "content_type", "scope"],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Recently updated memory.",
+            "properties": {
+              "type": { "const": "memory", "description": "Memory preview." },
+              "id": { "type": "string", "minLength": 1, "description": "Memory item identifier." },
+              "title": { "type": "string", "description": "Memory title." },
+              "snippet": { "type": "string", "maxLength": 240, "description": "Short memory preview." },
+              "updated_at": { "type": "string", "minLength": 1, "description": "Last update time as returned by Lucy." },
+              "kind": { "type": "string", "minLength": 1, "description": "Memory category." },
+              "scope": { "$ref": "https://schemas.trylucy.ai/agent-memory/v1/common.schema.json#/$defs/scope", "description": "Memory scope." }
+            },
+            "required": ["type", "id", "title", "snippet", "updated_at", "kind", "scope"],
+            "type": "object"
+          }
+        ]
+      },
+      "maxItems": 20,
+      "type": "array"
+    }
+  },
+  "required": ["schema_version", "request_id", "as_of", "scope", "types", "items"],
+  "title": "Recent items response",
+  "type": "object"
+}

@@ -2,6 +2,8 @@ import {
   AgentMemoryClient,
   createHostedAgentMemoryClient,
   createLucyHttpTransport,
+  toRecentRequestDto,
+  validateRecentResponse,
   type AgentMemoryTransport,
   type CanonicalRecallResponse,
   type CanonicalRecallResult,
@@ -10,6 +12,10 @@ import {
   type RecallQueryExpansion,
   type RecallRequest,
   type RecallResponse,
+  type RecentItem,
+  type RecentRequest,
+  type RecentResponse,
+  type TransportRequest,
 } from '@trylucy/agent-memory';
 import type { Server } from '@modelcontextprotocol/server';
 import { createLucyMemoryMcpServer, LUCY_MEMORY_TOOL_NAMES, type LucyMemoryMcpServerOptions, type LucyMemoryToolName } from '@trylucy/agent-memory/mcp';
@@ -17,6 +23,7 @@ import { startLucyMemoryMcpStdio, type LucyMemoryStdioRuntime } from '@trylucy/a
 import {
   createOAuthResourceServer,
   createProtectedResourceMetadata,
+  type HostedMcpOperation,
   type ProtectedResourceMetadata,
 } from '@trylucy/agent-memory/mcp/resource-server';
 import {
@@ -77,6 +84,29 @@ const canonicalId: string = (await canonical).results[0].memory_id;
 interface ExtendedCanonicalRecallResult extends CanonicalRecallResult { localTag?: string }
 // @ts-expect-error v1 results may omit memory_id
 const v1Id: string = (await v1).results[0].memory_id;
+
+const recentTool: LucyMemoryToolName = 'memory_list_recent';
+const hostedRecent: HostedMcpOperation = recentTool;
+const recentOperation: TransportRequest['operation'] = 'recent';
+const recentRequest: RecentRequest = { scope: { kind: 'workspace' }, types: ['memory', 'file'], limit: 10 };
+const recent: Promise<RecentResponse> = client.listRecent(JSON.stringify(recentRequest));
+const defaults: Promise<RecentResponse> = client.listRecent();
+const item: RecentItem = validateRecentResponse(await recent, toRecentRequestDto(recentRequest)).items[0];
+if (item.type === 'file') {
+  const contentType: string = item.content_type;
+  // @ts-expect-error only memory items have a kind
+  item.kind;
+} else {
+  const kind: string = item.kind;
+  // @ts-expect-error only files have a content type
+  item.content_type;
+}
+// @ts-expect-error unsupported item type
+const invalidTypes: RecentRequest = { types: ['proposal'] };
+// @ts-expect-error recent listings do not accept paging
+const pagedRecent: RecentRequest = { cursor: 'next' };
+// @ts-expect-error the low-level client accepts only JSON text
+client.listRecent(recentRequest);
 
 const targetless = { operation: 'forget', key: 'profile.name', scope: recall.scope, justification: 'Outdated', idempotency_key: '123e4567-e89b-42d3-a456-426614174000' } as const;
 const forget: ForgetRevokeProposalRequest = { ...targetless, record_id: 'rec_1' };

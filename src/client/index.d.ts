@@ -113,6 +113,30 @@ export interface CanonicalRecallResponse {
   operation_id?: string;
 }
 
+export type RecentItemType = 'file' | 'memory';
+export interface RecentRequest {
+  scope?: MemoryScope;
+  types?: readonly RecentItemType[];
+  limit?: number;
+}
+export type RecentItem = {
+  id: string;
+  title: string;
+  snippet: string;
+  updated_at: string;
+  scope: MemoryScope;
+} & ({ type: 'file'; content_type: string } | { type: 'memory'; kind: string });
+
+export interface RecentResponse {
+  schema_version: '1';
+  request_id: `req_${string}`;
+  as_of: string;
+  scope: MemoryScope;
+  types: RecentItemType[];
+  items: RecentItem[];
+  operation_id?: string;
+}
+
 export interface CreateProposalRequest {
   operation: 'create';
   key: string;
@@ -183,7 +207,7 @@ export interface ProposalStatusRequest {
 }
 
 export interface TransportRequest {
-  operation: 'recall' | 'canonical-recall' | 'propose' | 'proposal-status';
+  operation: 'recall' | 'canonical-recall' | 'recent' | 'propose' | 'proposal-status';
   payload: string;
   accessToken: string;
   signal: AbortSignal;
@@ -227,6 +251,7 @@ export interface HostedAgentMemoryClientOptions {
 }
 
 export type RecallRequestJson = string;
+export type RecentRequestJson = string;
 export type ProposalRequestJson = string;
 export type ProposalStatusRequestJson = string;
 
@@ -236,6 +261,7 @@ export class AgentMemoryClient {
   constructor(options: AgentMemoryClientOptions);
   recall(requestJson: RecallRequestJson): Promise<RecallResponse>;
   recallCanonical(requestJson: RecallRequestJson): Promise<CanonicalRecallResponse>;
+  listRecent(requestJson?: RecentRequestJson): Promise<RecentResponse>;
   propose(requestJson: ProposalRequestJson): Promise<ProposalStatus>;
   proposalStatus(requestJson: ProposalStatusRequestJson): Promise<ProposalStatus>;
 }
@@ -288,6 +314,8 @@ export function validateScope(scope: unknown): MemoryScope;
 export function validateKey(key: unknown): string;
 export function validateKind(kind: unknown): MemoryKind;
 export function validateRecallRequest(request: unknown): RecallRequest;
+export function toRecentRequestDto(request: unknown): Readonly<Required<RecentRequest>>;
+export function validateRecentResponse(value: unknown, request?: RecentRequest): RecentResponse;
 export function validateProposalRequest(request: unknown): ProposalRequest;
 export function validateProposalStatusRequest(request: unknown): ProposalStatusRequest;
 export function validateRecallResponse(value: unknown, request?: RecallRequest): RecallResponse;

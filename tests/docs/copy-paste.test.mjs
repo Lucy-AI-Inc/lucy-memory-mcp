@@ -7,7 +7,7 @@ import Ajv2020 from 'ajv/dist/2020.js';
 import addFormats from 'ajv-formats';
 import {
   InvalidKeyError, ValidationFailureError, validateCanonicalRecallResponse,
-  validateProposalRequest, validateRecallRequest,
+  validateProposalRequest, validateRecallRequest, validateRecentResponse,
 } from '../../src/client/index.mjs';
 import { MCP_SCHEMAS } from '../../src/mcp/schemas.mjs';
 
@@ -63,9 +63,10 @@ test('client docs link the supported host templates without embedding credential
   assert.doesNotMatch(docs, /sk_live_|ghp_|AKIA/);
 });
 
-test('README documents the exact three tools and public imports', () => {
+test('README documents the exact four tools and public imports', () => {
   const readme = readFileSync(resolve(root, 'README.md'), 'utf8');
   assert.match(readme, /memory_recall/);
+  assert.match(readme, /memory_list_recent/);
   assert.match(readme, /memory_propose/);
   assert.match(readme, /memory_proposal_status/);
   assert.match(readme, /@trylucy\/agent-memory\/mcp\/stdio/);
@@ -95,6 +96,12 @@ test('canonical recall examples request and return governed identity', () => {
   validateCanonicalRecallResponse(response, request);
   assert.equal(request.include_identity, true);
   assert.ok(response.results[0]?.memory_id);
+});
+
+test('recent examples list file previews in the requested workspace', () => {
+  const request = example('### Recent arguments', MCP_SCHEMAS.recentInput);
+  const response = example('### Recent response', MCP_SCHEMAS.recentOutput);
+  validateRecentResponse(response, request);
 });
 
 for (const [heading, operation, target, id] of [

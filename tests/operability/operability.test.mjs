@@ -25,6 +25,16 @@ test('telemetry is allowlisted and excludes credentials and memory content', asy
   assert.equal(records[0].outcome, 'success');
 });
 
+test('recent tool and upstream operations are allowlisted without item data', () => {
+  const emit = createOperabilityEmitter({ write: () => {} });
+  for (const [event, operation] of [['tool', 'memory_list_recent'], ['upstream', 'recent']]) {
+    const record = emit({ event, operation, outcome: 'success', duration_ms: 1, items: ['private'] });
+    assert.equal(record.operation, operation);
+    assert.equal('items' in record, false);
+  }
+  assert.throws(() => emit({ event: 'tool', operation: 'memory_list', outcome: 'success', duration_ms: 1 }), TypeError);
+});
+
 test('observer failures cannot alter upstream results', async () => {
   for (const onOperabilityEvent of [
     () => { throw new Error('observer failed'); },

@@ -56,6 +56,7 @@ Do not maintain a host-specific rewrite. Every Lucy tool schema also includes gu
 Cold-restart the host process and confirm it discovers exactly:
 
 - `memory_recall`
+- `memory_list_recent`
 - `memory_propose`
 - `memory_proposal_status`
 
@@ -81,6 +82,8 @@ Call `memory_recall`:
 ```
 
 An empty result is successful and means no visible active memory matched.
+
+To browse recent updates without a search query, call `memory_list_recent` with `{}` for up to 10 files and memories in user scope, or `{ "types": ["memory"], "limit": 3 }` for up to three memories.
 
 ## 7. Propose memory
 
@@ -109,7 +112,7 @@ Use `memory_proposal_status` with the returned proposal ID. Poll with bounded ba
 
 Inspect the host's `tools/list` response without submitting a proposal:
 
-1. Verify that Lucy exposes exactly three tools: `memory_recall`, `memory_propose`, and `memory_proposal_status`.
+1. Verify that Lucy exposes exactly four tools: `memory_recall`, `memory_list_recent`, `memory_propose`, and `memory_proposal_status`.
 2. In `memory_propose`'s `inputSchema`, check `properties.operation` across the `oneOf` branches for all four operations: `create`, `replace`, `forget`, and `revoke`. The last two share an `enum` branch added in v0.2.0.
 
 If `forget` or `revoke` is missing, check the version of the package or checkout the host actually launches. Update it to `0.2.0` or newer, cold-restart the host (fully quit and relaunch it), then refresh its tool list.

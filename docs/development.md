@@ -22,7 +22,7 @@ npm run validate
 npm run verify:hashes
 ```
 
-These checks do not verify your credential. Follow [Client setup](clients.md#verify-setup) to confirm that your host discovers `memory_recall`, `memory_propose`, and `memory_proposal_status` and can call the Lucy API.
+These checks do not verify your credential. Follow [Client setup](clients.md#verify-setup) to confirm that your host discovers `memory_recall`, `memory_list_recent`, `memory_propose`, and `memory_proposal_status` and can call the Lucy API.
 
 ## Public package boundaries
 

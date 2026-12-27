@@ -66,7 +66,7 @@ Check the Lucy API base URL and confirm any custom transport returns an integer 
 
 ## Host discovers the wrong tools
 
-The supported list is exactly `memory_recall`, `memory_propose`, and `memory_proposal_status`. Check that the host launches this checkout and does not merge stale tool metadata from another server.
+The supported list is exactly `memory_recall`, `memory_list_recent`, `memory_propose`, and `memory_proposal_status`. Check that the host launches this checkout and does not merge stale tool metadata from another server.
 
 ## Hermes installation fails
 

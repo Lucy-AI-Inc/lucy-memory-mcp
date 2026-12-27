@@ -111,6 +111,34 @@ test('HTTP transport maps recall, propose, and status to AM-01 routes', async ()
   assert.equal(calls[2].body, null);
 });
 
+test('recent GET sends exactly one of each applicable query parameter and no body', async () => {
+  for (const [request, scope, types, limit] of [
+    [{}, USER, ['file', 'memory'], 10],
+    [{ scope: { kind: 'workspace' }, types: ['file'], limit: 1 }, { kind: 'workspace' }, ['file'], 1],
+    [{ scope: { kind: 'project', id: 'project_a-B' }, types: ['memory'], limit: 20 }, { kind: 'project', id: 'project_a-B' }, ['memory'], 20],
+    [{ types: ['memory', 'file'] }, USER, ['file', 'memory'], 10],
+  ]) {
+    const calls = [];
+    const transport = createLucyHttpTransport({
+      baseUrl: 'https://example.test',
+      fetchImpl: async (url, init) => {
+        calls.push({ url: new URL(url), init });
+        return jsonResponse(200, { schema_version: '1', request_id: 'req_recent', as_of: now, scope, types, items: [] });
+      },
+    });
+    const client = new AgentMemoryClient({ transport, token: 'tok', permissions: ['memory:read'] });
+    await client.listRecent(JSON.stringify(request));
+    const [{ url, init }] = calls;
+    assert.equal(url.pathname, '/api/lucy/agent-memory/v1/recent');
+    const expected = [['limit', String(limit)], ['types', types.join(',')], ['scope_kind', scope.kind]];
+    if (scope.id) expected.push(['scope_id', scope.id]);
+    assert.deepEqual([...url.searchParams], expected);
+    assert.equal(init.method, 'GET');
+    assert.equal(init.body, null);
+    assert.deepEqual(init.headers, { accept: 'application/json', authorization: 'Bearer tok' });
+  }
+});
+
 test('HTTP transport does not auto-retry recall after 503', async () => {
   let n = 0;
   const transport = createLucyHttpTransport({
@@ -336,6 +364,7 @@ function oversizedStreamingResponse(status) {
 test('HTTP transport enforces the raw streamed body limit for every operation and error response', async () => {
   const cases = [
     ['recall', '{"query":"x"}', 200],
+    ['recent', '{"limit":10,"scope":{"kind":"user"},"types":["file","memory"]}', 200],
     ['propose', '{"idempotency_key":"stream-limit-16"}', 202],
     ['proposal-status', '{"proposal_id":"proposal_stream"}', 200],
     ['recall', '{"query":"x"}', 500],

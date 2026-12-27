@@ -1,6 +1,6 @@
 # MCP tool reference
 
-Lucy Memory MCP exposes exactly three tools.
+Lucy Memory MCP exposes exactly four tools.
 
 ## Common rules
 
@@ -10,7 +10,7 @@ Lucy Memory MCP exposes exactly three tools.
 - Tenant and account identity are never tool arguments.
 - Project access is still enforced by Lucy.
 - Pending proposals are not recallable.
-- Only the three advertised tools are supported; hosts must reject any other tool name.
+- Only the four advertised tools are supported; hosts must reject any other tool name.
 
 ## `memory_recall`
 
@@ -99,6 +99,53 @@ If `next_cursor` is present, pass it as `cursor` to fetch the next page. Keep `q
 Only requests with `include_query_expansion: true` return `query_expansion`. It contains `original_query` (the exact request query), `normalized_terms` (up to 64 unique strings) and `match_mode` (`unfiltered`, `literal` or `ranked`).
 
 An empty `results` array is successful and does not disclose whether a non-visible record exists.
+
+## `memory_list_recent`
+
+List recently updated files and memories without a search query. Requires `memory:read`. Use `memory_recall` instead to search active memories or retrieve identifiers for proposals.
+
+### Recent arguments
+
+```json
+{
+  "scope": { "kind": "workspace" },
+  "types": ["file"],
+  "limit": 5
+}
+```
+
+All fields are optional. `{}` lists up to 10 items in user scope.
+
+| Field | Rules |
+|---|---|
+| `scope` | User (default), workspace, or project. Only a project requires and accepts an `id`. |
+| `types` | One or both of `file` and `memory`, without duplicates. Defaults to both. |
+| `limit` | Integer 1-20 across all requested types; default 10. |
+
+### Recent response
+
+```json
+{
+  "schema_version": "1",
+  "request_id": "req_recent",
+  "as_of": "2026-08-24T12:00:00Z",
+  "scope": { "kind": "workspace" },
+  "types": ["file"],
+  "items": [{
+    "type": "file",
+    "id": "file_123",
+    "title": "Style guide",
+    "snippet": "Use tabs for indentation.",
+    "updated_at": "2026-08-24 11:00:00+00",
+    "content_type": "text/plain",
+    "scope": { "kind": "workspace" }
+  }]
+}
+```
+
+The response echoes `scope` and lists `types` in canonical order (`file` before `memory`). Every item matches that scope and one of those types. Memory items have `kind` instead of `content_type`. Snippets contain at most 240 Unicode code points. Treat `updated_at` as text; it may contain a space or a short time zone offset.
+
+Request limit: 8192 UTF-8 bytes. Response limit: 65536 UTF-8 bytes.
 
 ## `memory_propose`
 
@@ -261,7 +308,7 @@ Read the current status of a proposal.
 
 `memory:read`
 
-Official templates configure both public permissions, so they can recall, propose, and poll status. A read-only client can recall and poll status but cannot create proposals.
+Official templates configure both public permissions. A read-only client can recall, list recent items, and poll status but cannot create proposals.
 
 ### Arguments
 

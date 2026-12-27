@@ -16,6 +16,8 @@ export function createTransport() {
     let status = 200;
     if (operation === 'canonical-recall') {
       body = canonicalRecall(request.scope);
+    } else if (operation === 'recent') {
+      body = fixture('recent-response');
     } else if (operation === 'propose') {
       status = 202;
       body = { ...pendingProposal, operation: request.operation,

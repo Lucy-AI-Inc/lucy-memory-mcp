@@ -1,0 +1,33 @@
+{
+  "$id": "https://schemas.trylucy.ai/agent-memory/v1/recent-request.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "List recently updated files and memories visible in one scope without a search query.",
+  "properties": {
+    "limit": {
+      "default": 10,
+      "description": "Maximum number of items to return across both types.",
+      "maximum": 20,
+      "minimum": 1,
+      "type": "integer"
+    },
+    "scope": {
+      "$ref": "https://schemas.trylucy.ai/agent-memory/v1/common.schema.json#/$defs/scope",
+      "default": { "kind": "user" },
+      "description": "List items in this scope. Supply an id only for a project.",
+      "examples": [{ "kind": "user" }, { "kind": "workspace" }, { "kind": "project", "id": "project_abc" }]
+    },
+    "types": {
+      "default": ["file", "memory"],
+      "description": "Include files, memories, or both. Each type may appear once.",
+      "examples": [["memory"], ["file", "memory"]],
+      "items": { "enum": ["file", "memory"] },
+      "maxItems": 2,
+      "minItems": 1,
+      "type": "array",
+      "uniqueItems": true
+    }
+  },
+  "title": "Recent items request",
+  "type": "object"
+}

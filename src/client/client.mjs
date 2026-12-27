@@ -6,12 +6,12 @@ import {
 } from './errors.mjs';
 import { parseRequestJson, stableSerialize } from './serialization.mjs';
 import {
-  toProposalRequestDto, toProposalStatusRequestDto, toRecallRequestDto, validateErrorResponse,
-  validateProposalResponse, validateRecallResponse,
+  toProposalRequestDto, toProposalStatusRequestDto, toRecallRequestDto, toRecentRequestDto, validateErrorResponse,
+  validateProposalResponse, validateRecallResponse, validateRecentResponse,
 } from './validation.mjs';
 import { validateCanonicalRecallResponse } from './canonical-validation.mjs';
 
-const REQUEST_LIMITS = Object.freeze({ recall: 8192, 'canonical-recall': 8192, propose: 12288 });
+const REQUEST_LIMITS = Object.freeze({ recall: 8192, 'canonical-recall': 8192, recent: 8192, propose: 12288 });
 // Match the existing canonical recall request_id limit without changing the public error schema.
 const MAX_PUBLIC_ERROR_REQUEST_ID_LENGTH = 256;
 const PUBLIC_ERROR_REQUEST_ID = /^req_[A-Za-z0-9_-]+$/;
@@ -108,6 +108,11 @@ export class AgentMemoryClient {
     const request = toRecallRequestDto(parseRequestJson(requestJson, 'canonical recall request', 8192));
     return this.#invoke('canonical-recall', request, validateCanonicalRecallResponse);
   }
+  async listRecent(requestJson = '{}') {
+    this.#require('memory:read');
+    const request = toRecentRequestDto(parseRequestJson(requestJson, 'recent request', 8192));
+    return this.#invoke('recent', request, validateRecentResponse);
+  }
   async propose(requestJson) {
     this.#require('memory:propose');
     const request = toProposalRequestDto(parseRequestJson(requestJson, 'proposal request', 12288));
@@ -147,8 +152,9 @@ export class AgentMemoryClient {
       throw mapped;
     } finally { clearTimeout(timer); }
     const response = responseMetadata(raw);
-    if ((operation === 'recall' || operation === 'canonical-recall') && response.byteLength > 65536) {
-      const error = new MalformedResponseError('Recall response exceeds 65536 UTF-8 bytes.', { status: response.status });
+    if (['recall', 'canonical-recall', 'recent'].includes(operation) && response.byteLength > 65536) {
+      const label = operation === 'recent' ? 'Recent' : 'Recall';
+      const error = new MalformedResponseError(`${label} response exceeds 65536 UTF-8 bytes.`, { status: response.status });
       this.#emit(operation, started, error);
       throw error;
     }

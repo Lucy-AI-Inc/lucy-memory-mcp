@@ -5,7 +5,7 @@ const PACKAGE_VERSION = JSON.parse(readFileSync(new URL('../package.json', impor
 const SAFE_EVENTS = new Set(['tool', 'upstream', 'kill_switch']);
 const SAFE_OUTCOMES = new Set(['success', 'error', 'disabled']);
 const SAFE_ERROR_CODES = /^[a-z][a-z0-9_]{0,63}$/;
-const SAFE_OPERATIONS = /^(memory_(recall|propose|proposal_status)|(canonical-)?recall|propose|proposal-status)$/;
+const SAFE_OPERATIONS = /^(memory_(recall|list_recent|propose|proposal_status)|(canonical-)?recall|recent|propose|proposal-status)$/;
 
 export function workspaceHash(workspaceId, salt) {
   if (typeof workspaceId !== 'string' || workspaceId.length === 0

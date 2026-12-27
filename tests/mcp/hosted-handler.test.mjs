@@ -18,9 +18,10 @@ const REQUEST_ID = `req_${'01'.repeat(16)}`;
 const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
 const jwk = { ...publicKey.export({ format: 'jwk' }), kid: 'test-rsa', alg: 'RS256', use: 'sig' };
 
-test('hosted surface is the shared exact three-tool surface', () => {
+test('hosted surface is the shared exact four-tool surface', () => {
   assert.deepEqual(LUCY_MEMORY_TOOL_NAMES, [
     'memory_recall',
+    'memory_list_recent',
     'memory_propose',
     'memory_proposal_status',
   ]);
@@ -106,6 +107,10 @@ function fakeDependencies(overrides = {}) {
     if (path.endsWith('/admission/acquire')) return productJson({ allowed: true, lease: LEASE, expires_in_ms: 60_000 });
     if (path.endsWith('/admission/release')) return productJson({ released: true });
     if (path.endsWith('/api/lucy/agent-memory/v1/recall')) return Response.json(canonicalRecall());
+    if (path.endsWith('/api/lucy/agent-memory/v1/recent')) return Response.json({
+      schema_version: '1', request_id: REQUEST_ID, as_of: '2026-11-16T00:00:00Z',
+      scope: { kind: 'user' }, types: ['file', 'memory'], items: [],
+    });
     throw new Error(`unexpected URL ${url}`);
   };
   return {
@@ -180,13 +185,14 @@ test('missing OAuth bearer returns the exact path-suffixed challenge without pro
   assert.equal(calls, 0);
 });
 
-test('authenticated tools/list uses the shared three-tool server without Lucy API calls', async () => {
+test('authenticated tools/list uses the shared four-tool server without Lucy API calls', async () => {
   const { handler, calls } = fakeDependencies();
   const response = await handler(mcpRequest(mcpBody('tools/list')));
   assert.equal(response.status, 200);
   const body = await response.json();
   assert.deepEqual(body.result.tools.map(({ name }) => name), [
     'memory_recall',
+    'memory_list_recent',
     'memory_propose',
     'memory_proposal_status',
   ]);
@@ -294,6 +300,18 @@ test('tool request exchanges one scope, acquires shared admission, calls upstrea
   for (const forbidden of [accessToken(), SERVICE, 'lucy_xc1.test-claims.test-signature', 'profile', LEASE]) {
     assert.equal(serialized.includes(forbidden), false);
   }
+});
+
+test('recent requires read access before exchange and admission', async () => {
+  const { handler, calls } = fakeDependencies();
+  const body = mcpBody('tools/call', { name: 'memory_list_recent', arguments: {} });
+  const denied = await handler(mcpRequest(body, { token: accessToken({ scope: 'memory:propose' }) }));
+  assert.equal(denied.status, 403);
+  assert.equal(calls.some(({ url }) => url.startsWith(API_ORIGIN)), false);
+  const allowed = await handler(mcpRequest(body, { token: accessToken({ scope: 'memory:read' }) }));
+  assert.deepEqual((await allowed.json()).result.structuredContent.items, []);
+  assert.deepEqual(JSON.parse(calls.find(({ path }) => path.endsWith('/credential-exchange')).init.body).scopes, ['memory:read']);
+  assert.equal(JSON.parse(calls.find(({ path }) => path.endsWith('/admission/acquire')).init.body).operation, 'memory_list_recent');
 });
 
 test('read-only token gets exact insufficient-scope challenge before exchange/admission', async () => {
