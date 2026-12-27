@@ -62,7 +62,7 @@ function canonicalRecall() {
     consistency: 'canonical_active',
     scope: { kind: 'user' },
     results: [],
-    notices: [],
+    notices: [{ type: 'pending_conflict', key: 'profile.name' }],
   };
 }
 
@@ -199,6 +199,17 @@ test('authenticated tools/list uses the shared four-tool server without Lucy API
   assert.equal(calls.some(({ url }) => url.startsWith(API_ORIGIN)), false);
 });
 
+test('authenticated reconcile discovery and retrieval need no Lucy API calls', async () => {
+  const { handler, calls } = fakeDependencies();
+  const list = await handler(mcpRequest(mcpBody('prompts/list')));
+  assert.deepEqual((await list.json()).result.prompts.map(({ name }) => name), ['reconcile']);
+  const get = await handler(mcpRequest(mcpBody('prompts/get', {
+    name: 'reconcile', arguments: { scope_kind: 'project', project_id: 'project_abc' },
+  })));
+  assert.match((await get.json()).result.messages[0].content.text, /project_abc/);
+  assert.equal(calls.some(({ url }) => url.startsWith(API_ORIGIN)), false);
+});
+
 test('wrong resource, revoked token, and provider outage fail before calling the Lucy API', async () => {
   for (const [token, introspection, expected] of [
     [accessToken({ resource: 'https://wrong.example/mcp' }), { active: true }, 401],
@@ -277,6 +288,8 @@ test('tool request exchanges one scope, acquires shared admission, calls upstrea
   assert.equal(response.headers.get('cache-control'), 'no-store');
   const result = await response.json();
   assert.equal(result.result.structuredContent.consistency, 'canonical_active');
+  assert.deepEqual(result.result.structuredContent.notices, canonicalRecall().notices);
+  assert.deepEqual(JSON.parse(result.result.content[0].text).notices, canonicalRecall().notices);
 
   const exchange = calls.find(({ path }) => path.endsWith('/credential-exchange'));
   assert.deepEqual(JSON.parse(exchange.init.body), {

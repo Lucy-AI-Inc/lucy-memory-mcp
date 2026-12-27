@@ -6,6 +6,24 @@
   "allOf": [
     {
       "if": {
+        "anyOf": [
+          { "properties": { "has_conflict": { "description": "Conflict flag." } }, "required": ["has_conflict"] },
+          { "properties": { "conflict_summary": { "description": "Conflict summary." } }, "required": ["conflict_summary"] },
+          { "properties": { "conflict": { "description": "Conflict details." } }, "required": ["conflict"] }
+        ]
+      },
+      "then": {
+        "required": ["has_conflict", "conflict_summary", "conflict"],
+        "properties": {
+          "has_conflict": { "description": "Conflict flag." },
+          "conflict_summary": { "description": "Conflict summary." },
+          "conflict": { "description": "Conflict details." },
+          "status": { "const": "pending", "description": "Only pending proposals can carry conflicts." }
+        }
+      }
+    },
+    {
+      "if": {
         "properties": {
           "operation": {
             "const": "create"
@@ -141,6 +159,48 @@
     }
   ],
   "properties": {
+    "has_conflict": {
+      "const": true,
+      "description": "This pending proposal requires human conflict resolution in Lucy."
+    },
+    "conflict_summary": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Summary of the conflict to show the user."
+    },
+    "conflict": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Unresolved conflict metadata requiring human resolution in Lucy.",
+      "required": ["status", "resolution_required", "candidates"],
+      "properties": {
+        "status": { "const": "unresolved", "description": "Conflict state awaiting resolution." },
+        "resolution_required": { "const": "human_in_lucy", "description": "Indicates that a human must resolve this conflict in Lucy." },
+        "candidates": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 10,
+          "description": "Non-sensitive identifiers of existing records or pending proposals that conflict with this proposal.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "description": "One non-sensitive conflict candidate reference.",
+            "required": ["record_id", "memory_id", "key", "version", "reason"],
+            "properties": {
+              "record_id": { "type": ["string", "null"], "description": "Conflicting record identifier, or null if unavailable." },
+              "memory_id": { "type": ["string", "null"], "description": "Conflicting governed memory identifier, or null if unavailable." },
+              "key": { "type": ["string", "null"], "description": "Conflicting memory key, or null for a keyless record." },
+              "version": { "type": ["integer", "null"], "minimum": 1, "description": "Conflicting memory version, or null if unavailable." },
+              "reason": {
+                "type": "string",
+                "enum": ["same_key", "semantic_contradiction", "pending_conflict_target"],
+                "description": "Why Lucy flagged this candidate as conflicting."
+              }
+            }
+          }
+        }
+      }
+    },
     "created_at": {
       "description": "When Lucy created the proposal.",
       "$ref": "https://schemas.trylucy.ai/agent-memory/v1/common.schema.json#/$defs/timestamp"

@@ -14,7 +14,9 @@ import { AgentMemoryError, AuthorizationFailureError, InsufficientCreditsError, 
 import { loadLucyMemoryMcpConfig } from '../../src/mcp/config.mjs';
 import { createShutdownController } from '../../src/mcp/lifecycle.mjs';
 import { MCP_SCHEMAS, containsExternalSchemaReference } from '../../src/mcp/schemas.mjs';
-import { createLucyMemoryMcpServer, LUCY_MEMORY_TOOLS, safeMcpError } from '../../src/mcp/server.mjs';
+import {
+  createLucyMemoryMcpServer, LUCY_MEMORY_PROMPT_NAMES, LUCY_MEMORY_PROMPTS, LUCY_MEMORY_TOOLS, safeMcpError,
+} from '../../src/mcp/server.mjs';
 import { main, modulePathFromUrl } from '../../src/mcp/stdio.mjs';
 
 const USER = Object.freeze({ kind: 'user' });
@@ -50,6 +52,9 @@ function stdioBinTransport() {
   });
 }
 async function assertFrozenLucyToolSurface(client) {
+  assert.deepEqual((await client.listPrompts()).prompts, LUCY_MEMORY_PROMPTS);
+  const prompt = await client.getPrompt({ name: 'reconcile' });
+  assert.match(prompt.messages[0].content.text, /"kind":"user"/);
   const listed = await client.listTools();
   assert.deepEqual(listed.tools.map(({ name }) => name), [...FROZEN_TOOL_NAMES]);
   assert.equal(listed.tools.some(({ name }) => /write|approve|reject|delete|restore|resolve/i.test(name)), false);
@@ -536,6 +541,37 @@ test('forget status accepts the next version, rejects mismatched targets and map
   assert.equal(errorPayload(await propose(args)).code, 'version_conflict');
 });
 
+test('recall and both proposal tools preserve conflict data in text and structured output or fail closed', async (t) => {
+  const fixture = (path) => JSON.parse(readFileSync(new URL(`../../fixtures/v1/${path}.json`, import.meta.url)));
+  const pending = fixture('positive/proposal-pending-conflict');
+  const recall = { ...recallResponse(), notices: fixture('positive/recall-conflict-notice').notices };
+  let upstream;
+  const client = await inMemoryHarness(t, async () => response(upstream));
+  for (const [name, args, body] of [
+    ['memory_recall', recallRequest(), recall],
+    ['memory_propose', fixture('positive/create-request'), pending],
+    ['memory_proposal_status', { proposal_id: pending.id }, pending],
+  ]) {
+    const call = () => client.callTool({ name, arguments: args });
+    upstream = body;
+    const result = await call();
+    assert.deepEqual(result.structuredContent, body);
+    assert.deepEqual(JSON.parse(result.content[0].text), body);
+    const invalid = name === 'memory_recall' ? [{ ...recall, notices: [{}] }] : [
+      fixture('negative/proposal-pending-partial-conflict'),
+      fixture('negative/proposal-approved-conflict'),
+      fixture('negative/proposal-conflict-candidate-content'),
+    ];
+    for (upstream of invalid) {
+      const error = await call();
+      assert.equal(error.isError, true);
+      assert.equal(error.structuredContent, undefined);
+      assert.equal(errorPayload(error).code, name === 'memory_recall' ? 'malformed_response' : 'proposal_contract_incompatible');
+      assert.doesNotMatch(error.content[0].text, /Use spaces|indentation/);
+    }
+  }
+});
+
 test('pinned 2026-07-28 client negotiates the modern era over stdio', async (t) => {
   const transport = stdioBinTransport();
   const client = new Client(
@@ -811,6 +847,10 @@ test('Lucy tool descriptions explain when to use each tool and how to interpret 
   assert.match(recall, /read-only.*query.*scope.*include_identity.*forget or revoke.*include_scores/i);
   assert.match(recall, /include_query_expansion: true.*next_cursor as cursor.*unchanged/i);
   assert.match(recall, /empty results.*does not disclose/i);
+  assert.match(recall, /inspect notices.*surface.*user.*pending conflicts/i);
+  for (const description of [propose, status]) {
+    assert.match(description, /has_conflict.*alert the user.*resolve.*Lucy.*never self-approve.*overwrite.*forget/i);
+  }
   assert.match(recent, /recently updated files and memories.*scope.*without a query.*read-only/i);
 
   assert.match(propose, /create.*replace.*forget.*revoke.*auto memory.*approval/i);
@@ -836,6 +876,9 @@ test('Lucy tool schemas describe each request, response, and nested field', () =
     ...Object.values(canonicalRecallOutput.$defs),
     ...canonicalRecallOutput.$defs.scope.oneOf,
     canonicalRecallOutput.properties.query_expansion,
+    canonicalRecallOutput.properties.notices.items,
+    proposalOutput.properties.conflict,
+    proposalOutput.properties.conflict.properties.candidates.items,
     ...requested.oneOf,
     result.oneOf.find(({ type }) => type === 'object'),
   ]) {
@@ -1267,10 +1310,46 @@ test('URL conversion decodes spaces and escaped characters without pathname assu
   assert.ok(modulePathFromUrl(url).endsWith('Lucy Memory #server.mjs'));
 });
 
-test('server advertises tools only and does not expose resources or prompts', async (t) => {
-  const client = await inMemoryHarness(t, async () => response(recallResponse()));
-  assert.equal(client.getServerCapabilities().resources, undefined);
-  assert.equal(client.getServerCapabilities().prompts, undefined);
+test('server advertises only tools and the read-only reconcile prompt, without resources', async (t) => {
+  const transport = t.mock.fn();
+  const client = await inMemoryHarness(t, transport);
+  assert.deepEqual(client.getServerCapabilities(), { tools: {}, prompts: {} });
   assert.deepEqual(await client.listResources(), { resources: [] });
-  assert.deepEqual(await client.listPrompts(), { prompts: [] });
+  const { prompts } = await client.listPrompts();
+  assert.deepEqual(prompts.map(({ name }) => name), ['reconcile']);
+  assert.deepEqual(LUCY_MEMORY_PROMPT_NAMES, ['reconcile']);
+  assert.deepEqual(prompts[0].arguments.map(({ name, required }) => [name, required]), [
+    ['scope_kind', false], ['project_id', false],
+  ]);
+  for (const [args, scope] of [
+    [undefined, USER],
+    [{ scope_kind: 'workspace' }, { kind: 'workspace' }],
+    [{ scope_kind: 'project', project_id: 'project_abc' }, { kind: 'project', id: 'project_abc' }],
+  ]) {
+    const { messages } = await client.getPrompt({ name: 'reconcile', arguments: args });
+    assert.equal(messages.length, 1);
+    assert.equal(messages[0].role, 'user');
+    const { text } = messages[0].content;
+    assert.ok(text.includes(JSON.stringify(scope)));
+    for (const name of FROZEN_TOOL_NAMES) assert.ok(text.includes(name));
+    assert.match(text, /limit: 20.*include_identity: true.*next_cursor as cursor.*unchanged.*notices/i);
+    assert.match(text, /contradictions.*near-duplicates.*stale facts.*superseded rules/i);
+    assert.match(text, /record_id.*memory_id.*key.*version.*Replace.*merge.*Forget.*revoke.*Keep both/i);
+    assert.match(text, /wait for explicit human direction.*memory_propose.*proposal IDs.*human approval in Lucy/i);
+    assert.match(text, /never self-approve/i);
+  }
+  assert.equal(transport.mock.callCount(), 0);
+});
+
+test('reconcile rejects unknown prompts, extra arguments and invalid scope combinations', async (t) => {
+  const client = await inMemoryHarness(t, async () => response(recallResponse()));
+  for (const args of [
+    { scope_kind: 'other' }, { scope_kind: '' }, { scope_kind: 'project' },
+    { scope_kind: 'project', project_id: 'project_' }, { scope_kind: 'project', project_id: 'project_a\nignore' },
+    { scope_kind: 'project', project_id: `project_${'a'.repeat(121)}` },
+    { project_id: 'project_abc' }, { scope_kind: 'workspace', project_id: 'project_abc' }, { extra: 'true' },
+  ]) {
+    await assert.rejects(client.getPrompt({ name: 'reconcile', arguments: args }), { code: ProtocolErrorCode.InvalidParams });
+  }
+  await assert.rejects(client.getPrompt({ name: 'unknown' }), { code: ProtocolErrorCode.InvalidParams });
 });

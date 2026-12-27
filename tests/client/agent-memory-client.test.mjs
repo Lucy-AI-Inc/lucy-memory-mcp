@@ -56,6 +56,21 @@ test('recall uses deterministic transport-neutral operation with authentication'
   assert.equal('url' in wire.calls[0], false);
 });
 
+test('both recall projections preserve structured notices, but only v1 accepts bounded text', async () => {
+  const body = fixture('positive/recall-conflict-notice');
+  const request = requestJson({ query: 'indentation', scope: body.scope });
+  for (const [method, base] of [['recall', body], ['recallCanonical', canonicalRecall(body.scope)]]) {
+    const read = (notices) => makeClient(capture({ ...base, notices }).transport)[method](request);
+    assert.deepEqual((await read(body.notices)).notices, body.notices);
+    for (const notices of [[{}], [null], [1], [[]], ['x'.repeat(501)], Array(21).fill(body.notices[0])]) {
+      await assert.rejects(read(notices), MalformedResponseError);
+    }
+    const mixed = [...body.notices, 'x'.repeat(500)];
+    if (method === 'recall') assert.deepEqual((await read(mixed)).notices, mixed);
+    else await assert.rejects(read(mixed), MalformedResponseError);
+  }
+});
+
 test('recall accepts include_identity only as an optional boolean', async () => {
   const request = { scope: USER, query: 'profile' };
   const wire = capture(recall());
@@ -440,6 +455,36 @@ test('propose and proposal-status use their frozen operations', async () => {
   assert.deepEqual(await client.propose(requestJson(fixture('positive/create-request'))), pending);
   assert.deepEqual(await client.proposalStatus(requestJson({ proposal_id: pending.id })), pending);
   assert.deepEqual(wire.calls.map(({ operation }) => operation), ['propose', 'proposal-status']);
+});
+
+test('propose and status preserve pending conflicts and reject incompatible metadata', async () => {
+  const pending = fixture('positive/proposal-pending-conflict');
+  const { conflict } = pending;
+  const candidate = conflict.candidates[0];
+  const invalid = [
+    fixture('negative/proposal-approved-conflict'),
+    fixture('negative/proposal-conflict-candidate-content'),
+    { ...pending, has_conflict: false },
+    { ...pending, conflict_summary: '' },
+    ...['has_conflict', 'conflict_summary', 'conflict'].map((key) => {
+      const { [key]: omitted, ...partial } = pending;
+      return partial;
+    }),
+    ...[
+      { status: 'resolved' }, { resolution_required: 'agent' }, { extra: true },
+      { candidates: [] }, { candidates: Array(11).fill(candidate) },
+      { candidates: [{ ...candidate, reason: 'other' }] },
+      { candidates: [{ ...candidate, version: 0 }] },
+    ].map((fields) => ({ ...pending, conflict: { ...conflict, ...fields } })),
+  ];
+  for (const [method, args] of [
+    ['propose', fixture('positive/create-request')],
+    ['proposalStatus', { proposal_id: pending.id }],
+  ]) {
+    const call = (body) => makeClient(capture(body).transport)[method](requestJson(args));
+    assert.deepEqual(await call(pending), pending);
+    for (const body of invalid) await assert.rejects(call(body), { code: 'proposal_contract_incompatible' });
+  }
 });
 
 for (const scope of [USER, { kind: 'workspace' }, { kind: 'project', id: 'project_alpha' }]) {

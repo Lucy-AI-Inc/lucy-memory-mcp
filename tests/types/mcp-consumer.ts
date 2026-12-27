@@ -8,7 +8,12 @@ import {
   type CanonicalRecallResponse,
   type CanonicalRecallResult,
   type ForgetRevokeProposalRequest,
+  type ProposalConflict,
+  type ProposalConflictCandidate,
+  type ProposalConflictReason,
   type RecallMatchMode,
+  type RecallNotice,
+  type RecallNoticeObject,
   type RecallQueryExpansion,
   type RecallRequest,
   type RecallResponse,
@@ -18,7 +23,10 @@ import {
   type TransportRequest,
 } from '@trylucy/agent-memory';
 import type { Server } from '@modelcontextprotocol/server';
-import { createLucyMemoryMcpServer, LUCY_MEMORY_TOOL_NAMES, type LucyMemoryMcpServerOptions, type LucyMemoryToolName } from '@trylucy/agent-memory/mcp';
+import {
+  createLucyMemoryMcpServer, LUCY_MEMORY_PROMPT_NAMES, LUCY_MEMORY_PROMPTS, LUCY_MEMORY_TOOL_NAMES,
+  type LucyMemoryMcpServerOptions, type LucyMemoryPromptName, type LucyMemoryToolName,
+} from '@trylucy/agent-memory/mcp';
 import { startLucyMemoryMcpStdio, type LucyMemoryStdioRuntime } from '@trylucy/agent-memory/mcp/stdio';
 import {
   createOAuthResourceServer,
@@ -62,6 +70,11 @@ const invalid: RecallRequest = { ...recall, include_scores: 'true' };
 const invalidIdentity: RecallRequest = { ...recall, include_identity: 'true' };
 const canonical: Promise<CanonicalRecallResponse> = client.recallCanonical(JSON.stringify(page));
 const v1: Promise<RecallResponse> = client.recall(JSON.stringify(page));
+const structured: RecallNoticeObject = (await canonical).notices[0];
+const notice: RecallNotice = (await v1).notices[0];
+const mixed: RecallResponse['notices'] = [structured, 'legacy'];
+// @ts-expect-error canonical notices cannot be strings
+const textNotices: CanonicalRecallResponse['notices'] = ['legacy'];
 for (const response of [await canonical, await v1]) {
   const cursor: string | undefined = response.next_cursor;
   const expansion: RecallQueryExpansion | undefined = response.query_expansion;
@@ -111,6 +124,20 @@ client.listRecent(recentRequest);
 const targetless = { operation: 'forget', key: 'profile.name', scope: recall.scope, justification: 'Outdated', idempotency_key: '123e4567-e89b-42d3-a456-426614174000' } as const;
 const forget: ForgetRevokeProposalRequest = { ...targetless, record_id: 'rec_1' };
 const revoke: ForgetRevokeProposalRequest = { ...targetless, operation: 'revoke', memory_id: 'mem_1' };
+for (const proposal of [await client.propose(JSON.stringify(forget)), await client.proposalStatus('{"proposal_id":"proposal_456"}')]) {
+  const flag: true | undefined = proposal.has_conflict;
+  const summary: string | undefined = proposal.conflict_summary;
+  const conflict: ProposalConflict | undefined = proposal.conflict;
+  if (conflict) {
+    const resolution: 'human_in_lucy' = conflict.resolution_required;
+    const candidate: ProposalConflictCandidate = conflict.candidates[0];
+    const reason: ProposalConflictReason = candidate.reason;
+    // @ts-expect-error candidate identity may be unavailable
+    const id: string = candidate.memory_id;
+  }
+}
+// @ts-expect-error unknown conflict reason
+const unknownReason: ProposalConflictReason = 'other';
 // @ts-expect-error targets are mutually exclusive
 const both: ForgetRevokeProposalRequest = { ...forget, memory_id: 'mem_1' };
 // @ts-expect-error a target is required
@@ -125,6 +152,11 @@ const withVersion: ForgetRevokeProposalRequest = { ...forget, expected_version: 
 const options: LucyMemoryMcpServerOptions = { client };
 const server: Promise<Server> = createLucyMemoryMcpServer(options);
 const tool: LucyMemoryToolName = LUCY_MEMORY_TOOL_NAMES[0];
+const prompt: LucyMemoryPromptName = LUCY_MEMORY_PROMPT_NAMES[0];
+const promptName: 'reconcile' = LUCY_MEMORY_PROMPTS[0].name;
+const argument: 'scope_kind' | 'project_id' = LUCY_MEMORY_PROMPTS[0].arguments[0].name;
+// @ts-expect-error a workflow prompt is not a tool
+const promptTool: LucyMemoryToolName = prompt;
 const runtime: Promise<LucyMemoryStdioRuntime> = startLucyMemoryMcpStdio({ client });
 const metadata: ProtectedResourceMetadata = createProtectedResourceMetadata({
   resource: 'https://mcp.example.test/mcp',

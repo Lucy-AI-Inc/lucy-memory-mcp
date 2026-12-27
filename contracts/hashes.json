@@ -5,7 +5,7 @@
     "sha256": "6a0ebf4411e74e64ae5785c961f6ae7f361adb5a0441ef76af6b8c48e51e9ccd"
   },
   "schemas": {
-    "schemas/canonical-recall/response.schema.json": "26cac46a9596bd5f877f3542b4775e57d809fbe8afe868f9426dcc7522f49b7f",
+    "schemas/canonical-recall/response.schema.json": "c3a88fdaf8174f18165d32f56500fe52006adb5e03b06379ab8f54a12bd499ef",
     "schemas/v1/common.schema.json": "3586e4154d3362fdb2bd9bde86b35d02d6aa10607e1833881389dede1db8e754",
     "schemas/v1/contract-document.schema.json": "34d510bf13c7aa809e3128b1c3d7efa348a1d1cf3f10c97e7466b3aca5fb69ed",
     "schemas/v1/create-proposal-request.schema.json": "23dddb1dcdb8f530fda82e19f3e0f711d4d5520f3b29127cabbad02860cdcadc",
@@ -13,10 +13,10 @@
     "schemas/v1/forget-revoke-proposal-request.schema.json": "c8c96e807e1e40156ff01fc6ba99b96c93d5d0c1b65d0257480aba11d6ea52f1",
     "schemas/v1/memory-version-state.schema.json": "09353978ddca519bc6238306c466be1ec6994248f04071562537658bac76567c",
     "schemas/v1/memory.schema.json": "8f71bcf2c78947593837f6a818e2b1600fc8476b2c8db11de32006278a41a985",
-    "schemas/v1/proposal-status.schema.json": "4b997c231fe49975a7b48f2300f69131feed629119ebb65b4e6f3367ad30693c",
+    "schemas/v1/proposal-status.schema.json": "7f17f9bf98f5183d1aa455f7d14734092552f3db58b2ef2bdeec16f96b743eff",
     "schemas/v1/public-surface.schema.json": "9ed6f2a148b834133fd47a3ca5fd2eb04333adf22b1c249a9c9df971dc6c5f63",
     "schemas/v1/recall-request.schema.json": "f37b22b257396344aea55989fee9c6485824e2880cbca3030b62a088a0899b4c",
-    "schemas/v1/recall-response.schema.json": "d83ec43ce4e78dd9b22b05e395ba866c49eb3773d6a828945c4f28f73dd31ca7",
+    "schemas/v1/recall-response.schema.json": "aa6dca5f4d5414c48d448703607a25890ec733a339c397a90e67092f56b0f7ab",
     "schemas/v1/receipt.schema.json": "16b2a739f3c4e175f69b9273f28541b51a5ba303c2f842a095487d773779911f",
     "schemas/v1/recent-request.schema.json": "24628203710301a5124dfdcd304187c584c7e8fcf1f9362399c48e72adc33f7b",
     "schemas/v1/recent-response.schema.json": "965bc4beedfeb3a71470aa20ed60cdb0870b9e414fd4b4adee1d2e7f096f1888",

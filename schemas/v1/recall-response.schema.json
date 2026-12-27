@@ -17,9 +17,13 @@
       "type": "string"
     },
     "notices": {
+      "description": "Notices to surface to the user alongside recall results.",
       "items": {
-        "maxLength": 500,
-        "type": "string"
+        "description": "One text or structured recall notice.",
+        "oneOf": [
+          { "type": "string", "maxLength": 500, "description": "Legacy text notice." },
+          { "type": "object", "minProperties": 1, "description": "Structured notice such as a pending conflict." }
+        ]
       },
       "maxItems": 20,
       "type": "array"
