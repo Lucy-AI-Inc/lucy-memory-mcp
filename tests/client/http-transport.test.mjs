@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import createRequest from '../../fixtures/v1/positive/create-request.json' with { type: 'json' };
+import pendingConflict from '../../fixtures/v1/positive/proposal-pending-conflict.json' with { type: 'json' };
+import recallConflict from '../../fixtures/v1/positive/recall-conflict-notice.json' with { type: 'json' };
 import { AgentMemoryClient } from '../../src/client/client.mjs';
 import { createLucyHttpTransport } from '../../src/client/http-transport.mjs';
 import {
@@ -103,12 +106,32 @@ test('HTTP transport maps recall, propose, and status to AM-01 routes', async ()
   await client.proposalStatus(JSON.stringify({ proposal_id: 'proposal_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' }));
   assert.equal(calls[0].url, 'https://www.trylucy.ai/api/lucy/agent-memory/v1/recall');
   assert.equal(calls[0].method, 'POST');
+  assert.equal(calls[0].headers['x-lucy-agent-memory-capabilities'], undefined);
   assert.deepEqual(calls.map(({ redirect }) => redirect), ['error', 'error', 'error']);
   assert.equal(calls[1].url, 'https://www.trylucy.ai/api/lucy/agent-memory/v1/proposals');
   assert.equal(calls[1].headers['idempotency-key'], '123e4567-e89b-42d3-a456-426614174000');
   assert.match(calls[2].url, /\/proposals\/proposal_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa$/);
   assert.equal(calls[2].method, 'GET');
   assert.equal(calls[2].body, null);
+});
+
+test('canonical recall, propose, and status opt in to conflict visibility', async () => {
+  const capabilities = [];
+  const transport = createLucyHttpTransport({
+    baseUrl: 'https://example.test',
+    fetchImpl: async (url, init) => {
+      capabilities.push(init.headers['x-lucy-agent-memory-capabilities']);
+      return jsonResponse(200, url.endsWith('/recall')
+        ? { ...recallConflict, schema_version: 'canonical-recall-1' }
+        : pendingConflict);
+    },
+  });
+  const client = new AgentMemoryClient({ transport, token: 'tok', permissions: ['memory:read', 'memory:propose'] });
+  const recall = await client.recallCanonical(JSON.stringify({ query: 'indentation', scope: recallConflict.scope }));
+  assert.deepEqual(recall.notices, recallConflict.notices);
+  assert.deepEqual(await client.propose(JSON.stringify(createRequest)), pendingConflict);
+  assert.deepEqual(await client.proposalStatus(JSON.stringify({ proposal_id: pendingConflict.id })), pendingConflict);
+  assert.deepEqual(capabilities, ['conflict-visibility', 'conflict-visibility', 'conflict-visibility']);
 });
 
 test('recent GET sends exactly one of each applicable query parameter and no body', async () => {
