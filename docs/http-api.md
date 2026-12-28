@@ -42,6 +42,8 @@ The machine-readable contract is:
 
 The HTTP layer uses the schemas and lifecycle described in [Tool reference](tool-reference.md). For `memory_recall` and `client.recallCanonical()`, the built-in transport sends `X-Lucy-Memory-Projection: canonical-v1`. `client.recall()` uses the v1 response with receipts instead. Keep the projection unchanged when paging.
 
+The built-in transport sends `X-Lucy-Agent-Memory-Capabilities: conflict-visibility` only for canonical recall, proposal creation, and proposal status to request conflict notices and pending proposal details.
+
 ### Recent files and memories
 
 `memory_list_recent` requires `memory:read` and sends a GET with no body:

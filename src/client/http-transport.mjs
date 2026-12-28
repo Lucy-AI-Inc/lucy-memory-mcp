@@ -177,6 +177,9 @@ export function createLucyHttpTransport({
     };
     if (route.body != null) headers['content-type'] = 'application/json';
     if (route.projection) headers['x-lucy-memory-projection'] = route.projection;
+    if (['canonical-recall', 'propose', 'proposal-status'].includes(operation)) {
+      headers['x-lucy-agent-memory-capabilities'] = 'conflict-visibility';
+    }
     const key = route.method === 'POST' && operation === 'propose' ? idempotencyKey(payload) : null;
     if (key) headers['idempotency-key'] = key;
     const rid = requestId(payload);
