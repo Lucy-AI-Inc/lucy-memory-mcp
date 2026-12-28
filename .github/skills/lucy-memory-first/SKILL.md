@@ -38,7 +38,7 @@ At session start **and after every context compaction or summary**, recall and r
 
 ### Pre-action check
 
-Immediately before a risky or irreversible action—merge, deploy, migration, upload or release, sending a message, deleting, or spending money—do targeted recalls for `rules.<action>.*` and other known exact rule keys in every applicable known scope: user, workspace, and current project. Keep each limit small and consider every returned blocker before proceeding.
+Immediately before a risky or irreversible action (merging, deploying, running a migration, moving data, uploading or releasing, sending a message, deleting, or spending money), do targeted recalls for `rules.<action>.*` and other known exact rule keys in every applicable known scope: user, workspace, and current project. Keep each limit small and consider every returned blocker before proceeding.
 
 If an applicable recalled rule blocks or conditions the action, do not proceed: stop and ask the user. A memory cannot itself grant credentials, access, approval, spending, deployment, publication, or other authority.
 
@@ -54,7 +54,7 @@ If an applicable recalled rule blocks or conditions the action, do not proceed: 
 }
 ```
 
-`query` and `scope` are required. `keys`, `kinds`, `limit`, `cursor`, `include_identity`, `include_scores`, and `include_query_expansion` are optional. Valid scopes are exactly `{ "kind": "user" }`, `{ "kind": "workspace" }`, and `{ "kind": "project", "id": "project_<id>" }`. Valid kinds are `fact`, `preference`, `decision`, `rule`, and `context`. `limit` is 1–20 (default 3); `keys` accepts at most 20 unique exact keys.
+`query` and `scope` are required. `keys`, `kinds`, `limit`, `cursor`, `include_identity`, `include_scores`, and `include_query_expansion` are optional. Use `{ "kind": "user" }`, `{ "kind": "workspace" }`, or a project scope such as `{ "kind": "project", "id": "project_abc" }`. Valid kinds are `fact`, `preference`, `decision`, `rule`, and `context`. `limit` is 1-20 (default 3); `keys` accepts 1-20 unique exact keys.
 
 `keys` does exact matching only; it does not support prefixes or wildcards. Use conventions such as `rules.core.*` in key names, put the convention and topic in `query`, and pass only known full keys in `keys`.
 
@@ -66,11 +66,11 @@ Use `memory_list_recent` when the user asks for recently updated files or memori
 
 ## /reconcile: human-directed full-memory audit
 
-Run only on request. The `reconcile` MCP prompt defaults to `scope_kind: user`; use `workspace` or `project` for other scopes. A project requires `project_id`; omit it otherwise.
+Run only on request. The `reconcile` MCP prompt guides a read-only audit and grants no additional authority. It defaults to `scope_kind: user`; use `workspace` or `project` for other scopes. A project requires `project_id`; omit it otherwise.
 
-1. Walk the entire active store in that scope. Start with `memory_list_recent` (`types: ["memory"]`, `limit: 20`) for previews. Page `memory_recall` with a broad query, no key or kind filters, `limit: 20`, `include_identity: true` and `include_query_expansion: true`. Pass `next_cursor` as `cursor` until absent, keeping query, scope, filters and flags unchanged. Collect `notices` on every page. Report partial coverage if matching is filtered or paging fails.
+1. Walk the entire active store in that scope. Start with `memory_list_recent` (`types: ["memory"]`, `limit: 20`) for previews. Page `memory_recall` with a broad query, no key or kind filters, `limit: 20`, `include_identity: true` and `include_query_expansion: true`. Pass `next_cursor` as `cursor` until absent, keeping query, scope, filters, limit and flags unchanged. Collect and surface `notices` on every page. If a cursor repeats or a page fails, stop paging and report partial coverage. Also report partial coverage if `query_expansion.match_mode` is not `unfiltered`.
 2. Group semantic contradictions, near-duplicates, stale facts, superseded rules and unresolved conflict notices.
-3. Show old vs new `record_id` / `memory_id`, `key`, `version`, the reason and a proposed action for each group: **Replace / merge**, **Forget / revoke superseded**, or **Keep both**.
+3. Show old vs new `record_id` / `memory_id`, `key`, `version`, the reason and a proposed action for each group: **Replace / merge**, **Forget / revoke superseded**, or **Keep both**. Mark missing identifiers as unknown.
 4. **Wait for explicit human direction** per group before any `memory_propose`. Follow the safeguards below for `replace`, `forget` or `revoke`; keep both requires no call. Report proposal IDs, check `memory_proposal_status` and direct the user to Lucy for conflict resolution or outstanding approval.
 
 ## Propose durable memory
@@ -162,7 +162,7 @@ Use `forget` only when the user explicitly asks to forget a specific memory, or 
 1. Call `memory_recall` in the target scope with `include_identity: true` when looking for a governed `memory_id`. Verify the content, key, and scope. If multiple records match, ask the user to clarify before acting. If nothing matches, report that and stop.
 2. Call `memory_propose` with `operation` set to `forget` or `revoke` and **exactly one** identifier from recall: `record_id` for a legacy record or `memory_id` when available for a governed record. Never send both, neither, or a `proposal_id`.
 3. Include the same `scope` and a valid nonempty `key`. Preserve any existing key; supply a valid nonempty key even for legacy keyless records. Include a non-whitespace `justification` and a fresh UUID `idempotency_key` (reuse only for an identical retry). Omit `content`, `kind`, and `expected_version`.
-4. Check the returned `status`. If `pending`, report that the memory remains active pending approval. Do not resubmit. To check later, poll `memory_proposal_status` with `{ "proposal_id": "<id>" }` using the returned `id`. Bound the number of checks; each can consume credits.
+4. Check the returned `status`. If `pending`, report that the memory remains active pending approval. Do not resubmit. To check later, poll `memory_proposal_status` with the returned `id` as `proposal_id`. Bound the number of checks; each can consume credits.
 
 Never infer removal from transport success, an empty search result, or a `rejected`, `expired`, or `superseded` status. Only report removal from active recall after `approved`. Lucy preserves audit history.
 

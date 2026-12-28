@@ -12,20 +12,22 @@ If you retained the proposal ID, call `memory_proposal_status` instead of creati
 
 Pending means the proposal has not become recallable memory. Poll with a caller-defined limit and bounded backoff. Stop when it reaches a terminal state.
 
+If `memory_propose` or `memory_proposal_status` returns `has_conflict: true`, show `conflict_summary` and `conflict.candidates` and ask the user to resolve the conflict in Lucy. This is a pending proposal, not a `version_conflict` error. Do not resubmit it.
+
 ## Version conflict
 
 For a replacement that returns `version_conflict`:
 
-1. recall the current active memory;
-2. inspect its ID, version, scope, and content;
+1. recall the current active memory with `include_identity: true` and review its content, key, and scope;
+2. use `result.memory_id` and `result.memory_version` from an approved `memory_proposal_status` result only if they match the recalled `memory_id` and version for that key and scope;
 3. decide whether the replacement is still correct;
 4. submit a new proposal with the current `expected_version` and a new idempotency key.
 
-Do not blindly retry a stale replacement.
+If you cannot verify the target, stop. Never substitute a `record_id` for `memory_id` or blindly retry a stale replacement.
 
 ## Timeout or unavailable service
 
-Keep temporary work in session state and retry according to your application's policy. Do not label local content as canonical Lucy memory. Recall and status are not automatically retried by the built-in transport because an ambiguous response may already have consumed a credit.
+Keep temporary work in session state and retry according to your application's policy. Do not label local content as canonical Lucy memory. The built-in transport does not automatically retry read-only calls because an ambiguous response may already have consumed a credit.
 
 ## Host restart
 

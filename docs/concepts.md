@@ -21,7 +21,9 @@ The MCP server validates requests and sends them to the Lucy API.
 | `memory_propose` | `memory:propose` | Request create, replace, forget, or revoke |
 | `memory_proposal_status` | `memory:read` | Read a proposal's current state |
 
-All four operations use `memory_propose`. Lucy controls approval and execution. The MCP server has no approval, deletion, restoration, or administrative tool.
+All four changes use `memory_propose`. Lucy controls approval and execution. The MCP server has no approval, deletion, restoration, or administrative tool.
+
+The [`reconcile` prompt](reconcile.md) guides a read-only audit of one scope. It grants no permissions. Wait for explicit human direction before proposing any changes from the audit.
 
 ## Memory kinds
 
@@ -106,7 +108,7 @@ Both operations remove the target from active recall on approval while preservin
 
 ## Receipts
 
-Approved active memory includes a version-specific receipt with the memory ID, version, scope, lifecycle, timestamp, and governed provenance. A receipt describes that version. Perform a new recall when you need the current active state.
+The SDK's `client.recall()` returns a version-specific receipt with the memory ID, version, scope, lifecycle, timestamps, and governed provenance. MCP `memory_recall` and `client.recallCanonical()` return `approval_status` and `provenance` instead. Perform a new recall when you need the current active state.
 
 ## What remains local
 

@@ -2,6 +2,8 @@
 
 Lucy Memory MCP connects MCP-compatible agents to the Lucy API. Agents can recall approved preferences, identity facts, project decisions, and operating rules across sessions and tools.
 
+New in v0.2.3: `memory_list_recent`, pending conflict notices, proposal conflict details, and the read-only `reconcile` prompt.
+
 ## Audit a full memory scope with `/reconcile`
 
 Choose the `reconcile` MCP prompt to review your memories without changing them. It defaults to `user`. Choose `workspace` or provide `scope_kind: project` and a `project_id` to review a different scope.
@@ -28,7 +30,7 @@ The Lucy credential determines tenant and account authority; clients do not subm
 
 ### Find recent changes and follow conflicts
 
-Call `memory_list_recent` with `{}` for the latest 10 file and memory previews, or `{"types":["memory"],"limit":20}` for memories only. For a search, use `memory_recall`:
+Call `memory_list_recent` with `{}` for up to 10 recent file and memory previews in user scope, or `{"types":["memory"],"limit":20}` for memories only. For a search, use `memory_recall`:
 
 ```json
 {
@@ -42,7 +44,7 @@ Call `memory_list_recent` with `{}` for the latest 10 file and memory previews, 
 
 Inspect `query_expansion` to see how Lucy matched the query. Pass each `next_cursor` back as `cursor` until absent, keeping the query, scope, filters and flags unchanged. Surface structured `notices` on every page, including pending conflicts.
 
-When `memory_propose` or `memory_proposal_status` returns `has_conflict: true`, show the user `conflict_summary` and the candidate references in `conflict`. Ask them to resolve it in Lucy. Never silently overwrite or forget a conflicting memory.
+When `memory_propose` or `memory_proposal_status` returns `has_conflict: true`, show the user `conflict_summary` and the references in `conflict.candidates`. Ask them to resolve it in Lucy. Never silently overwrite or forget a conflicting memory.
 
 ### Can I ask my agent to forget something?
 
@@ -113,7 +115,7 @@ Configure your host to launch the source entry point and inject the Lucy token t
 }
 ```
 
-Restart the host after changing its MCP configuration, then confirm that it discovers exactly the four tools listed above. Host-specific examples are in [Client setup](docs/clients.md).
+Restart the host after changing its MCP configuration, then confirm that it discovers exactly the four tools listed above. Hosts that support prompts should also list `reconcile`. Host-specific examples are in [Client setup](docs/clients.md).
 
 ## Stdio configuration
 
@@ -148,7 +150,9 @@ The supported package entry points are:
 | `@trylucy/agent-memory/mcp/http` | Streamable HTTP runtime helpers |
 | `@trylucy/agent-memory/mcp/resource-server` | OAuth validation and RFC 9728 metadata |
 | `@trylucy/agent-memory/provider` | Memory-first routing and provider helpers |
+| `@trylucy/agent-memory/onboarding` | Memory-first skill and installation helpers |
 | `@trylucy/agent-memory/hermes` | Hermes configuration integration |
+| `@trylucy/agent-memory/operability` | Operational event and version helpers |
 
 ```ts
 import {
@@ -194,10 +198,11 @@ Read the [security model and reporting guidance](docs/security.md) before connec
 | MCP host configuration | [Client setup](docs/clients.md) |
 | Authority and memory semantics | [Concepts](docs/concepts.md) |
 | Tool inputs and outputs | [Tool reference](docs/tool-reference.md) |
+| Full-memory audit | [Reconcile prompt](docs/reconcile.md) |
 | HTTP transport and retry behavior | [HTTP API and transport](docs/http-api.md) |
 | JavaScript and TypeScript API | [SDK reference](docs/sdk.md) |
 | Memory-first provider | [Provider guide](docs/provider.md) |
-| Optional agent guidance | [Lucy memory-first skill](.github/skills/lucy-memory-first/SKILL.md) — disable per conversation with “disable Lucy memory” or “stop using Lucy memory” |
+| Optional agent guidance | [Lucy memory-first skill](.github/skills/lucy-memory-first/SKILL.md). Disable per conversation with “disable Lucy memory” or “stop using Lucy memory” |
 | Hermes integration | [Hermes guide](docs/hermes.md) |
 | Security and privacy | [Security model](docs/security.md) |
 | Common failures | [Troubleshooting](docs/troubleshooting.md) |

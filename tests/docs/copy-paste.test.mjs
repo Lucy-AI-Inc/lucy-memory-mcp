@@ -7,7 +7,7 @@ import Ajv2020 from 'ajv/dist/2020.js';
 import addFormats from 'ajv-formats';
 import {
   InvalidKeyError, ValidationFailureError, validateCanonicalRecallResponse,
-  validateProposalRequest, validateRecallRequest, validateRecentResponse,
+  validateProposalRequest, validateProposalResponse, validateRecallRequest, validateRecentResponse,
 } from '../../src/client/index.mjs';
 import { MCP_SCHEMAS } from '../../src/mcp/schemas.mjs';
 
@@ -103,6 +103,13 @@ test('documented pending conflict is a valid proposal response requiring human r
   const proposal = example('### Pending response', MCP_SCHEMAS.proposalOutput);
   assert.equal(proposal.has_conflict, true);
   assert.equal(proposal.conflict.resolution_required, 'human_in_lucy');
+});
+
+test('documented approved response matches the create request', () => {
+  const request = example('### Create arguments', MCP_SCHEMAS.proposalInput);
+  const response = example('### Approved response', MCP_SCHEMAS.proposalOutput);
+  validateProposalResponse(response, request);
+  assert.equal(response.status, 'approved');
 });
 
 test('recent examples list file previews in the requested workspace', () => {

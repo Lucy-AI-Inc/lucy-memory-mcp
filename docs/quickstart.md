@@ -49,18 +49,18 @@ Connecting MCP exposes tools; it does not guarantee that the host will use them 
 - **Hermes:** the MCP server surfaces the canonical skill through its MCP `instructions`; also add the same file through Hermes' supported skill mechanism when proactive behavior must not depend on MCP-instruction support.
 - **Instruction-only hosts:** copy the canonical skill body into the host's persistent project instructions.
 
-Do not maintain a host-specific rewrite. Every Lucy tool schema also includes guidance derived from the canonical skill for clients that ignore initialization instructions. After installing or updating either layer, fully quit and relaunch the host application. Opening a new conversation in the existing process is not sufficient. See [Client setup](clients.md#memory-first-behavior-adapters) for exact adapters.
+Do not maintain a host-specific rewrite. Every Lucy tool description also includes guidance derived from the canonical skill for clients that ignore initialization instructions. After installing or updating either layer, fully quit and relaunch the host application. Opening a new conversation in the existing process is not sufficient. See [Client setup](clients.md#memory-first-behavior-adapters) for exact adapters.
 
 ## 4. Verify MCP connectivity
 
-Cold-restart the host process and confirm it discovers exactly:
+Cold-restart the host process and confirm `tools/list` returns exactly four tools:
 
 - `memory_recall`
 - `memory_list_recent`
 - `memory_propose`
 - `memory_proposal_status`
 
-Run a safe `memory_recall`. An empty result is successful and proves connectivity.
+In hosts with prompt support, `prompts/list` should also list [`reconcile`](reconcile.md). `prompts/get` returns read-only audit instructions without calling the Lucy API. Run a safe `memory_recall` to verify connectivity. An empty result is successful.
 
 ## 5. Verify memory-first behavior
 
@@ -81,7 +81,7 @@ Call `memory_recall`:
 }
 ```
 
-An empty result is successful and means no visible active memory matched.
+Surface `notices` on every page, including pending conflicts. For the next page, pass `next_cursor` as `cursor` and keep the rest of the request unchanged. See [recall options](tool-reference.md#memory_recall) for `include_identity` and `include_query_expansion`.
 
 To browse recent updates without a search query, call `memory_list_recent` with `{}` for up to 10 files and memories in user scope, or `{ "types": ["memory"], "limit": 3 }` for up to three memories.
 
@@ -106,7 +106,9 @@ A `pending` response is not saved memory. Lucy must approve the proposal through
 
 ## 8. Check status
 
-Use `memory_proposal_status` with the returned proposal ID. Poll with bounded backoff and stop at `approved`, `rejected`, `expired`, or `superseded`; status calls can consume credits.
+Pass the returned `id` as `proposal_id` to `memory_proposal_status`. Limit attempts, use bounded backoff and stop at `approved`, `rejected`, `expired`, or `superseded`; status calls can consume credits.
+
+If either `memory_propose` or `memory_proposal_status` returns `has_conflict: true`, show `conflict_summary` and `conflict.candidates`. Ask the user to resolve the conflict in Lucy rather than resubmitting.
 
 ## 9. Check removal support without changing data
 

@@ -4,7 +4,7 @@
 
 Select Streamable HTTP in your MCP client and enter the full HTTPS MCP endpoint supplied to you, including `/mcp`. Use the client's sign-in flow when prompted. Do not use `LUCY_MEMORY_BASE_URL` or forward your stdio token to this endpoint.
 
-MCP clients send JSON-RPC messages with `POST /mcp`, `Content-Type: application/json`, and `Accept: application/json, text/event-stream`. After initialization, check that `tools/list` returns the [four Lucy tools](tool-reference.md).
+MCP clients send JSON-RPC messages with `POST /mcp`, `Content-Type: application/json`, and `Accept: application/json, text/event-stream`. After initialization, check that `tools/list` returns the [four Lucy tools](tool-reference.md) and `prompts/list` returns the read-only [`reconcile` prompt](reconcile.md).
 
 ## Lucy API base URL
 
@@ -40,7 +40,7 @@ The machine-readable contract is:
 
 [`../contracts/agent-memory-api.contract.json`](../contracts/agent-memory-api.contract.json)
 
-The HTTP layer uses the same schemas and lifecycle described in [Tool reference](tool-reference.md).
+The HTTP layer uses the schemas and lifecycle described in [Tool reference](tool-reference.md). For `memory_recall` and `client.recallCanonical()`, the built-in transport sends `X-Lucy-Memory-Projection: canonical-v1`. `client.recall()` uses the v1 response with receipts instead. Keep the projection unchanged when paging.
 
 ### Recent files and memories
 
@@ -182,35 +182,25 @@ The value must be:
 - an absolute filesystem path, or
 - a `file:` URL
 
-The module must export either `createTransport` or a default factory.
+The module must export either `createTransport` or a default factory. This example uses the built-in HTTP transport:
 
 ```js
-export async function createTransport() {
-  return async function transport({
-    operation,
-    payload,
-    accessToken,
-    signal,
-  }) {
-    // Send the request through an authorized transport.
-    // Never log accessToken or raw secret-bearing payloads.
-    return {
-      status: 200,
-      body: {},
-      byteLength: 2,
-    };
-  };
+import { createLucyHttpTransport } from '@trylucy/agent-memory';
+
+export function createTransport() {
+  return createLucyHttpTransport({ baseUrl: 'https://www.trylucy.ai' });
 }
 ```
 
-The returned transport function must resolve to:
+The factory returns an [`AgentMemoryTransport`](../src/client/index.d.ts) function that receives a single object with `operation`, `payload`, `accessToken`, and `signal`. Never log the token or payload. The function returns a `Promise<TransportResponse>`:
 
 ```ts
-{
+export interface TransportResponse {
   status: number;
   body: unknown;
   byteLength: number;
   retryAfterMs?: number;
+  memoryOperationId?: string;
 }
 ```
 

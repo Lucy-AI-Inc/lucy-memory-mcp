@@ -7,6 +7,8 @@ Connect your MCP host over stdio or [Streamable HTTP](http-api.md#streamable-htt
 - `memory_propose`
 - `memory_proposal_status`
 
+The server also exposes one MCP prompt, [`reconcile`](reconcile.md). It guides a read-only audit of one scope and grants no additional authority.
+
 ## Before you begin with stdio
 
 You need a trusted checkout, Node.js `>=20 <25`, and a Lucy credential for the permissions you intend to use.
@@ -32,7 +34,7 @@ Run `lucy-memory-mcp uninstall --client claude` with the same client name to rem
 }
 ```
 
-When the npm package becomes available, hosts can use `lucy-memory-mcp` as the command instead.
+If the package binary is on the host's `PATH`, use `lucy-memory-mcp` as the command without the source path.
 
 ## Generic MCP configuration
 
@@ -90,7 +92,7 @@ Verify the two layers independently.
 ### 1. MCP connected
 
 1. Confirm the stdio command starts or the HTTP client connects to the MCP endpoint.
-2. Confirm exactly the four Lucy tools above are discovered.
+2. Check that `tools/list` returns exactly the four Lucy tools above. In hosts with prompt support, check that `prompts/list` lists `reconcile` and `prompts/get` returns its instructions.
 3. Run a safe recall. An empty result is valid.
 4. Submit a non-sensitive proposal and inspect its status.
 5. Confirm a pending proposal is not described as saved.
@@ -110,7 +112,7 @@ Tool discovery does not prove the behavior layer is installed, and loading instr
 
 - user: `{ "kind": "user" }`
 - workspace: `{ "kind": "workspace" }`
-- project: `{ "kind": "project", "id": "<project-id>" }`
+- project: `{ "kind": "project", "id": "project_abc" }`
 
 Minimal valid request: `{ "query": "indentation", "scope": { "kind": "user" } }`.
 
