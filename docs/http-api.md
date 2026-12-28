@@ -182,7 +182,17 @@ The value must be:
 - an absolute filesystem path, or
 - a `file:` URL
 
-The module must export either `createTransport` or a default factory. The factory returns an [`AgentMemoryTransport`](../src/client/index.d.ts) function that receives a single object with `operation`, `payload`, `accessToken`, and `signal`. Never log the token or payload. The function returns a `Promise<TransportResponse>`:
+The module must export either `createTransport` or a default factory. This example uses the built-in HTTP transport:
+
+```js
+import { createLucyHttpTransport } from '@trylucy/agent-memory';
+
+export function createTransport() {
+  return createLucyHttpTransport({ baseUrl: 'https://www.trylucy.ai' });
+}
+```
+
+The factory returns an [`AgentMemoryTransport`](../src/client/index.d.ts) function that receives a single object with `operation`, `payload`, `accessToken`, and `signal`. Never log the token or payload. The function returns a `Promise<TransportResponse>`:
 
 ```ts
 export interface TransportResponse {

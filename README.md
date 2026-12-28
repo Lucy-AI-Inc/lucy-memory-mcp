@@ -2,7 +2,7 @@
 
 Lucy Memory MCP connects MCP-compatible agents to the Lucy API. Agents can recall approved preferences, identity facts, project decisions, and operating rules across sessions and tools.
 
-New in v0.2.3: pending conflict notices, proposal conflict details, and the read-only `reconcile` prompt.
+New in v0.2.3: `memory_list_recent`, pending conflict notices, proposal conflict details, and the read-only `reconcile` prompt.
 
 ## Audit a full memory scope with `/reconcile`
 
