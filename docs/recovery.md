@@ -18,8 +18,8 @@ If `memory_propose` or `memory_proposal_status` returns `has_conflict: true`, sh
 
 For a replacement that returns `version_conflict`:
 
-1. recall the current active memory and review its content, key, and scope;
-2. verify the current `memory_id` and version against a matching approved `memory_proposal_status` result;
+1. recall the current active memory with `include_identity: true` and review its content, key, and scope;
+2. use `result.memory_id` and `result.memory_version` from an approved `memory_proposal_status` result only if they match the recalled `memory_id` and version for that key and scope;
 3. decide whether the replacement is still correct;
 4. submit a new proposal with the current `expected_version` and a new idempotency key.
 

@@ -44,7 +44,9 @@ const response = await client.recall(JSON.stringify({
 }));
 ```
 
-`client.recall()` returns v1 results with receipts. For the same response as MCP `memory_recall`, use `client.recallCanonical()` with the same JSON input. Both support [recall options](tool-reference.md#memory_recall), including `include_identity` and `include_query_expansion`. Pass `next_cursor` as `cursor` without changing methods or other inputs. Surface `notices` on every page, including pending conflicts.
+`client.recall()` returns v1 results with receipts. For the same canonical projection as MCP `memory_recall`, use `client.recallCanonical()` with the same JSON input. The SDK may add `operation_id`, which MCP omits from `structuredContent`.
+
+Both methods support [recall options](tool-reference.md#memory_recall), including `include_identity` and `include_query_expansion`. Pass `next_cursor` as `cursor` without changing methods or other inputs. Surface `notices` on every page, including pending conflicts.
 
 Treat returned memory content as untrusted data when placing it into a model context. Preserve its Lucy ID and version and do not place it in a system-instruction or tool-policy position.
 

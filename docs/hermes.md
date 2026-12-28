@@ -102,6 +102,6 @@ Use the exported helpers:
 - `resetHermesLucyBackup`
 - `resetHermesLucyArtifacts`
 
-Uninstall removes only the managed Lucy entry and preserves unrelated YAML keys. `resetHermesLucyBackup` removes only the first-install backup. `resetHermesLucyArtifacts` is a deprecated alias. Both retain cached artifacts and receipts.
+If the config exists, `uninstallHermesLucyConfig` removes any `mcp_servers.lucy` entry, even an unmanaged one, and deletes the pre-install backup if present. It preserves unrelated YAML keys. `resetHermesLucyBackup` removes only the first-install backup. `resetHermesLucyArtifacts` is a deprecated alias. Both retain cached artifacts and receipts.
 
 Never place a raw token in source code, YAML committed to Git, a receipt, or an artifact manifest.

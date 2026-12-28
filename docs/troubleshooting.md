@@ -21,6 +21,8 @@ Verify:
 - the base URL is HTTPS unless explicit loopback development mode is enabled;
 - a custom transport path is absolute or a `file:` URL.
 
+If you use the secure store, unset `LUCY_MEMORY_TOKEN` in the host environment. Even an empty value prevents the stored credential lookup.
+
 ## Authentication or authorization failure
 
 Confirm the credential is valid for the Lucy API, has not been revoked, and includes the permission required by the operation. Do not print the credential while debugging.
@@ -44,7 +46,7 @@ Check that:
 
 A successful response with an empty `results` array means zero visible matches. Authentication, authorization, rate-limit, timeout, and service failures are errors instead; diagnose those rather than treating them as empty recall.
 
-Check `notices` even on an empty page. A pending conflict can appear there, but pending proposals never appear in `results`.
+Pending, rejected, expired, or superseded proposals and superseded, revoked, or forgotten memories do not appear in `results`. Check `notices` even on an empty page. A pending conflict can appear there.
 
 ## Proposal remains pending
 
