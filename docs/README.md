@@ -46,4 +46,4 @@ The public MCP surface contains exactly four tools:
 - `memory_propose`
 - `memory_proposal_status`
 
-It uses two permissions: `memory:read` and `memory:propose`.
+The tools use two permissions: `memory:read` and `memory:propose`. The server also exposes one prompt, [`reconcile`](reconcile.md), which guides a read-only audit and grants no additional authority.

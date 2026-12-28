@@ -23,13 +23,13 @@ Approved memory can still contain text that resembles instructions, markup, or d
 
 ## Secret and privacy boundaries
 
-Do not propose passwords, private keys, session cookies, bearer tokens, API keys, customer secrets, or regulated data without an explicit Lucy policy that permits it. Client-side pattern matching is defense in depth and cannot identify every secret.
+Never propose passwords, private keys, session cookies, bearer tokens, API keys, or customer secrets. Do not propose regulated data unless explicit Lucy policy permits it. Client-side pattern matching is defense in depth and cannot identify every secret.
 
 Before sending recall queries, content, justification, or provenance, apply the host's own data-loss-prevention and privacy policy. Scope every request to the intended user, workspace, or project.
 
 ## Network behavior
 
-The built-in transport requires HTTPS except for an explicit development-only loopback option and rejects redirects. It bounds response size, timeout, retry count, and `Retry-After` delays. Proposal retries preserve the payload and idempotency key. Recall and proposal-status calls are not automatically retried.
+The built-in transport requires HTTPS except for an explicit development-only loopback option and rejects redirects. It bounds response size, retry count, and `Retry-After` delays. The client enforces the timeout. Proposal retries preserve the payload and idempotency key. Read-only calls are not automatically retried.
 
 Verify the Lucy API base URL before supplying a credential. Do not use a URL shortener or an endpoint that redirects requests to another origin.
 

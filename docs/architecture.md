@@ -16,12 +16,13 @@ MCP host
 
 The server:
 
-- exposes only `memory_recall`, `memory_list_recent`, `memory_propose`, and `memory_proposal_status`
+- exposes exactly four tools: `memory_recall`, `memory_list_recent`, `memory_propose`, and `memory_proposal_status`
+- lists the [`reconcile` prompt](reconcile.md) via `prompts/list` and returns read-only audit instructions via `prompts/get` without calling the Lucy API
 - validates tool input and output against the package schemas
 - maps client failures to bounded, safe MCP errors
 - keeps stdout reserved for MCP protocol frames
 
-The stdio runtime supports MCP `2026-07-28` and compatibility with `2025-11-25`. Both protocol versions expose the same four tools.
+The stdio runtime supports MCP `2026-07-28` and compatibility with `2025-11-25`. Both protocol versions advertise `tools` and `prompts` with the same four tools and one prompt.
 
 For Streamable HTTP, send MCP requests to `POST /mcp`. See [HTTP transport](http-api.md).
 
@@ -59,7 +60,7 @@ A pending proposal leaves active recall unchanged. Approval makes a new memory `
 
 ### Credential
 
-For stdio, the host supplies `LUCY_MEMORY_TOKEN` to the server process. Tool arguments cannot replace the credential or select a tenant.
+For stdio, the host supplies `LUCY_MEMORY_TOKEN` or the installer configures secure storage. Tool arguments cannot replace the credential or select a tenant.
 
 ### Permissions
 

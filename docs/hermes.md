@@ -25,7 +25,7 @@ const installed = installHermesLucyConfig('/absolute/profile/config.yaml', {
   artifact: {
     sourcePath: '/absolute/lucy-memory-mcp/src/mcp/bin.mjs',
     nodePath: process.execPath,
-    version: '0.1.0',
+    version: '0.2.3',
     expectedSourceGitSha: '0123456789abcdef0123456789abcdef01234567',
     compatibility: { hermes: '>=0.30.0' },
     trustedHermesVersion: '0.30.0',
@@ -48,7 +48,7 @@ The installer verifies tracked package bytes against the pinned Git commit, crea
 
 ## Verify both setup layers
 
-1. **MCP connected:** confirm Hermes discovers exactly `memory_recall`, `memory_list_recent`, `memory_propose`, and `memory_proposal_status`, then run a safe recall.
+1. **MCP connected:** confirm Hermes discovers exactly four tools (`memory_recall`, `memory_list_recent`, `memory_propose`, and `memory_proposal_status`), then run a safe recall. If the host supports prompts, also check for the read-only [`reconcile` prompt](reconcile.md).
 2. **Memory-first behavior installed:** confirm Hermes loaded the canonical skill from MCP `instructions` or its native skills mechanism, then verify it describes selective recall and that pending proposals are not saved.
 
 These checks are independent. A valid YAML entry does not prove the behavior guidance was loaded.
@@ -102,6 +102,6 @@ Use the exported helpers:
 - `resetHermesLucyBackup`
 - `resetHermesLucyArtifacts`
 
-Uninstall removes only the managed Lucy entry and preserves unrelated YAML keys. Backup reset removes the first-install backup; artifact reset manages cached artifacts according to the helper's documented return value.
+Uninstall removes only the managed Lucy entry and preserves unrelated YAML keys. `resetHermesLucyBackup` removes only the first-install backup. `resetHermesLucyArtifacts` is a deprecated alias. Both retain cached artifacts and receipts.
 
 Never place a raw token in source code, YAML committed to Git, a receipt, or an artifact manifest.

@@ -5,10 +5,14 @@
 | Import | Purpose |
 |---|---|
 | `@trylucy/agent-memory` | Client, HTTP transport, errors, validation, and types |
-| `@trylucy/agent-memory/mcp` | MCP server factory and tool definitions |
+| `@trylucy/agent-memory/mcp` | MCP server factory, tool definitions and the `reconcile` prompt |
 | `@trylucy/agent-memory/mcp/stdio` | Stdio runtime helpers |
+| `@trylucy/agent-memory/mcp/http` | Streamable HTTP runtime helpers |
+| `@trylucy/agent-memory/mcp/resource-server` | OAuth validation and RFC 9728 metadata |
 | `@trylucy/agent-memory/provider` | Selective recall and proposal routing |
+| `@trylucy/agent-memory/onboarding` | Memory-first skill and installation helpers |
 | `@trylucy/agent-memory/hermes` | Hermes profile integration |
+| `@trylucy/agent-memory/operability` | Operational event and version helpers |
 
 ## Create a client
 
@@ -39,6 +43,8 @@ const response = await client.recall(JSON.stringify({
   limit: 3,
 }));
 ```
+
+`client.recall()` returns v1 results with receipts. For the same response as MCP `memory_recall`, use `client.recallCanonical()` with the same JSON input. Both support [recall options](tool-reference.md#memory_recall), including `include_identity` and `include_query_expansion`. Pass `next_cursor` as `cursor` without changing methods or other inputs. Surface `notices` on every page, including pending conflicts.
 
 Treat returned memory content as untrusted data when placing it into a model context. Preserve its Lucy ID and version and do not place it in a system-instruction or tool-policy position.
 
@@ -82,6 +88,8 @@ const status = await client.proposalStatus(JSON.stringify({
 ```
 
 Use bounded polling and stop on a terminal state. The built-in transport does not automatically retry read-only calls.
+
+If `propose()` or `proposalStatus()` returns `has_conflict: true`, show `conflict_summary` and `conflict.candidates` and ask the user to resolve the conflict in Lucy.
 
 ## Errors
 
