@@ -272,7 +272,7 @@ async function requireClient(client) {
 }
 
 export async function createLucyMemoryMcpServer({
-  client, name = 'lucy-memory-mcp', version = '0.2.2', admission, onOperabilityEvent,
+  client, name = 'lucy-memory-mcp', version = '0.2.3', admission, onOperabilityEvent,
 } = {}) {
   const memoryClient = await requireClient(client);
   if (onOperabilityEvent !== undefined && typeof onOperabilityEvent !== 'function') {
