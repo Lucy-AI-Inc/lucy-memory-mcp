@@ -117,7 +117,7 @@ test('CLI uses an optional external deny-list for both tree and pack scans and f
   mkdirSync(join(root, 'dist'));
   writeFileSync(join(root, 'dist', 'notes.txt'), 'SYNTHETICLEGACY');
   const run = (file) => childProcess.spawnSync(process.execPath, [cli], {
-    encoding: 'utf8', env: { ...process.env, DISCLOSURE_DENYLIST_FILE: file },
+    encoding: 'utf8', env: { ...process.env, DISCLOSURE_DENYLIST_FILE: file, npm_config_dry_run: 'true' },
   });
   assert.equal(run().status, 0);
   const list = join(dir, 'list');
@@ -131,10 +131,22 @@ test('CLI uses an optional external deny-list for both tree and pack scans and f
     assert.equal(result.stderr, 'secret-scan FAIL\nscanner error\n');
   }
   const legacy = createHash('sha256').update('syntheticlegacy').digest('hex').slice(0, 16);
-  writeFileSync(list, `# comment\r\n\n ${restrictedTerm.toUpperCase()} \r\n${legacy}\n`);
+  writeFileSync(list, `# comment\r\n\n ${restrictedTerm.toUpperCase()} \r\n${legacy.toUpperCase()}\n`);
   const result = run(list);
   assert.equal(result.status, 1);
   assert.equal(result.stderr, 'secret-scan FAIL\nnotes.txt: disclosure: restricted term\nnpm pack: disclosure: restricted term\n');
+
+  writeFileSync(notes, createHash('sha256').update(legacy).digest('hex').slice(0, 16));
+  writeFileSync(list, legacy);
+  assert.equal(run(list).stderr, result.stderr);
+});
+
+test('literal fingerprints of legacy and plaintext terms are restricted and redacted', () => {
+  const hash = createHash('sha256').update(restrictedTerm).digest('hex').slice(0, 16);
+  for (const options of [synthetic, { fingerprints: new Set([hash]) }]) {
+    assert.deepEqual(scanBuffer('notes', `"${hash.toUpperCase()}"`, options), ['notes: disclosure: restricted term']);
+    assert.deepEqual(scanBuffer(`prefix${hash}.txt`, '', options), ['[redacted path]: disclosure: restricted term']);
+  }
 });
 
 test('disclosure scan matches exact terms and bounded ticket IDs case-insensitively', () => {
@@ -174,6 +186,8 @@ test('disclosure scan checks identifier segments but skips base64 integrity stri
 
 test('mixed identifier boundaries detect restricted compounds in contents and redact paths', () => {
   for (const [term, text] of [
+    ['zinnia-form.example', 'Zinnia-Form.Example'], ['zinnia-org/example-repo', 'zinnia-org/EXAMPLE-repo'],
+    ['zinnia_form.long-name', 'zinnia_form.long-name'],
     ['_syn', '_syn-extra'], ['_syn', '_syn_extra'], ['_syn', 'prefix-_syn.extra'], ['_synterm', '_synTerm-more'],
     ['synthetic-term', 'mySynthetic_termKey'], ['synthetic_term', 'other-syntheticTermKey'],
     ['synthetic.ext', 'mySynthetic.extKey'], ['syntheticterm', 'synthetic-termKey'],
@@ -185,9 +199,11 @@ test('mixed identifier boundaries detect restricted compounds in contents and re
     assert.deepEqual(scanBuffer('notes', Buffer.from(text), options), ['notes: disclosure: restricted term'], text);
     assert.deepEqual(scanBuffer(`lib/${text}.js`, Buffer.alloc(0), options), ['[redacted path]: disclosure: restricted term'], text);
   }
+  const options = { terms: new Set(['zinnia-form.example']) };
+  assert.deepEqual(findSecretHits('azinnia-form.example zinnia-form.examples', options), []);
 });
 
-test('tree scan skips only root build outputs and checks symlink names without following links', (t) => {
+test('tree scan skips only root build outputs and checks symlink names and targets without following links', (t) => {
   const root = mkdtempSync(join(tmpdir(), 'lucy-scan-tree-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   for (const dir of ['dist', 'coverage', 'docs/dist', 'docs/coverage', 'docs/node_modules', 'docs/.git']) {
@@ -195,10 +211,13 @@ test('tree scan skips only root build outputs and checks symlink names without f
     writeFileSync(join(root, dir, 'notes.txt'), restrictedTerm);
   }
   symlinkSync('missing', join(root, `${restrictedTerm}.txt`));
+  symlinkSync(`missing/${restrictedTerm}`, join(root, 'shortcut'));
+  symlinkSync('dist/notes.txt', join(root, 'ignored'));
   assert.deepEqual(scanTree(root, synthetic).sort(), [
     '[redacted path]: disclosure: restricted term',
     'docs/coverage/notes.txt: disclosure: restricted term',
     'docs/dist/notes.txt: disclosure: restricted term',
+    'shortcut: disclosure: restricted term',
   ]);
 });
 
@@ -223,9 +242,16 @@ test('pack scan skips lifecycle scripts and checks included paths and contents o
   assert.deepEqual(scanTree(root, synthetic), ['excluded.txt: disclosure: restricted term']);
   assert.deepEqual(scanPackFiles(root, synthetic), []);
 
+  const notes = join(dist, 'notes.txt');
+  writeFileSync(join(dist, 'tail.txt'), 'public notes');
+  writeFileSync(notes, restrictedTerm.padStart(512));
+  assert.deepEqual(scanPackFiles(root, synthetic), ['npm pack: disclosure: restricted term']);
+  writeFileSync(notes, gzipSync(restrictedTerm));
+  assert.deepEqual(scanPackFiles(root, synthetic), ['npm pack: disclosure: restricted term']);
+  writeFileSync(notes, 'public notes');
   writeFileSync(join(dist, `${restrictedTerm}.txt`), 'public notes');
   assert.deepEqual(scanPackFiles(root, synthetic), ['npm pack: disclosure: restricted term']);
-  writeFileSync(join(dist, 'notes.txt'), 'SYN-123');
+  writeFileSync(notes, 'SYN-123');
   writeFileSync(join(dist, 'key.txt'), sampleCloudAccessKey());
   const hits = scanPackFiles(root, synthetic);
   assert.equal(hits.length, 3);
@@ -271,10 +297,15 @@ test('pack scan redacts malformed metadata and missing files and rejects mismatc
   const manifest = join(root, 'package.json');
   const packed = { ...pkg, filename: 'scan-test.tgz' };
   let output = JSON.stringify([packed]);
+  const header = Buffer.alloc(512);
+  header.write('example-repo/notes');
+  header.write('00000000000', 124);
+  header.write('ustar', 257);
+  header.write('package/zinnia-org', 345);
   let directory;
   t.mock.method(childProcess, 'execFileSync', (_, args) => {
     directory = args[args.indexOf('--pack-destination') + 1];
-    writeFileSync(join(directory, packed.filename), gzipSync('public notes'));
+    writeFileSync(join(directory, packed.filename), gzipSync(header));
     return output;
   });
   syncBuiltinESMExports();
@@ -287,6 +318,15 @@ test('pack scan redacts malformed metadata and missing files and rejects mismatc
   writeFileSync(manifest, JSON.stringify(pkg));
   assert.deepEqual(scanPackFiles(root), []);
   assert.equal(existsSync(directory), false);
+  assert.deepEqual(scanPackFiles(root, { terms: new Set(['zinnia-org/example-repo']) }), ['npm pack: disclosure: restricted term']);
+  header.write(restrictedTerm.padStart(100, '/'), 157);
+  for (const type of ['1', '2']) {
+    header.write(type, 156);
+    assert.deepEqual(scanPackFiles(root, synthetic), ['npm pack: disclosure: restricted term']);
+  }
+  header.write('00000000001', 124);
+  assert.throws(() => scanPackFiles(root), redacted);
+  header.write('00000000000', 124);
   output = JSON.stringify([packed, packed]);
   assert.throws(() => scanPackFiles(root), redacted);
   for (const change of [{ name: 'workspace' }, { version: '2.0.0' }, { filename: restrictedTerm }]) {
