@@ -45,6 +45,8 @@ Never log request arguments, memory bodies, recall queries, justification, prove
 
 Safe diagnostic fields include normalized error codes, HTTP status, bounded request IDs, proposal IDs, and memory IDs/versions. Avoid full environment dumps, raw upstream bodies, token values, customer content, and absolute private paths.
 
+Operability records now include a generic, frozen `metrics` object with `timestamp`, `namespace`, `dimensions`, and `definitions`. Consumers of the previous provider-specific envelope should read `metrics` instead. The top-level `DurationMs`, `Count`, `Throttled`, `AuthenticationFailure`, and `UpstreamError` fields remain for compatibility.
+
 ## Reporting a vulnerability
 
 Follow the private process in the repository [security policy](../SECURITY.md). Do not open a public issue for an unpatched vulnerability or include credentials or customer data in a report.

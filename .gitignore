@@ -25,7 +25,6 @@ coverage/
 dist/
 build/
 out/
-.next/
 .turbo/
 .cache/
 .parcel-cache/

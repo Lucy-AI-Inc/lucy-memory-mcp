@@ -63,20 +63,18 @@ export function createOperabilityEmitter({
       ...(event.error_code ? { error_code: event.error_code } : {}),
       ...(Number.isInteger(event.status) ? { status: event.status } : {}),
       ...(event.throttled === true ? { throttled: true } : {}),
-      _aws: {
-        Timestamp: Date.now(),
-        CloudWatchMetrics: [{
-          Namespace: 'Lucy/HostedMCP',
-          Dimensions: [['service', 'event', 'operation', 'outcome']],
-          Metrics: [
-            { Name: 'DurationMs', Unit: 'Milliseconds' },
-            { Name: 'Count', Unit: 'Count' },
-            { Name: 'Throttled', Unit: 'Count' },
-            { Name: 'AuthenticationFailure', Unit: 'Count' },
-            { Name: 'UpstreamError', Unit: 'Count' },
-          ],
-        }],
-      },
+      metrics: Object.freeze({
+        timestamp: Date.now(),
+        namespace: 'Lucy/HostedMCP',
+        dimensions: Object.freeze(['service', 'event', 'operation', 'outcome']),
+        definitions: Object.freeze([
+          Object.freeze({ name: 'DurationMs', unit: 'Milliseconds' }),
+          Object.freeze({ name: 'Count', unit: 'Count' }),
+          Object.freeze({ name: 'Throttled', unit: 'Count' }),
+          Object.freeze({ name: 'AuthenticationFailure', unit: 'Count' }),
+          Object.freeze({ name: 'UpstreamError', unit: 'Count' }),
+        ]),
+      }),
       DurationMs: event.duration_ms,
       Count: 1,
       Throttled: event.throttled === true ? 1 : 0,

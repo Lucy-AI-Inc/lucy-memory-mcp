@@ -472,7 +472,7 @@ test('guarded static staging mode is isolated from OAuth metadata and production
     HOSTED_MCP_STAGING_STATIC_SUBJECT: SUBJECT,
     HOSTED_MCP_STAGING_STATIC_WORKSPACE_ID: WORKSPACE,
     HOSTED_MCP_STAGING_STATIC_SCOPES: 'memory:read',
-    VERCEL_ENV: 'preview',
+    HOSTED_MCP_ENVIRONMENT: 'preview',
   };
   const handler = createHostedMcpHandler({ environment: staticEnv, logger: () => {} });
   const metadata = await handler(new Request('https://mcp-preview.example.test/.well-known/oauth-protected-resource'));
@@ -490,7 +490,7 @@ test('guarded static staging mode is isolated from OAuth metadata and production
   assert.equal(rejected.headers.get('www-authenticate'), 'Bearer error="invalid_token"');
   assert.doesNotMatch(rejected.headers.get('www-authenticate'), /resource_metadata/);
   const production = createHostedMcpHandler({
-    environment: { ...staticEnv, VERCEL_ENV: 'production' }, logger: () => {},
+    environment: { ...staticEnv, HOSTED_MCP_ENVIRONMENT: 'production' }, logger: () => {},
   });
   const health = await production(new Request('https://mcp-preview.example.test/healthz'));
   assert.equal(health.status, 503);
