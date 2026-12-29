@@ -25,7 +25,7 @@ const installed = installHermesLucyConfig('/absolute/profile/config.yaml', {
   artifact: {
     sourcePath: '/absolute/lucy-memory-mcp/src/mcp/bin.mjs',
     nodePath: process.execPath,
-    version: '0.2.3',
+    version: '0.2.5',
     expectedSourceGitSha: '0123456789abcdef0123456789abcdef01234567',
     compatibility: { hermes: '>=0.30.0' },
     trustedHermesVersion: '0.30.0',

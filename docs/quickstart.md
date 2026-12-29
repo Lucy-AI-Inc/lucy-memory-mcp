@@ -13,6 +13,8 @@ npm run test:mcp
 
 You need Node.js `>=20 <25` and a credential for the Lucy API.
 
+Run `node src/mcp/bin.mjs --version` to verify the checkout's package version or `node src/mcp/bin.mjs --help` to see install and uninstall commands. Neither starts the server.
+
 ## 2. Configure the host
 
 ```json
