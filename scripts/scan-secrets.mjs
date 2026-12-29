@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { readdirSync, readFileSync } from 'node:fs';
-import { join, relative, resolve } from 'node:path';
+import { mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gunzipSync } from 'node:zlib';
 
@@ -23,23 +24,13 @@ export const FORBIDDEN = [
   /\b[a-z0-9]+[_-]?service[_-]?role\b/i,
 ];
 
-const TERMS = new Set([
-  '9d3508a8484ee252', '657ab771176f7258', '4d7594e57f7d03f3', 'c9337906e10f4f0d',
-  '0d857f8cf2d76abb', '503faf659bb0f4f3', '4ae5385e57469c62', '561cb7fae9dc47c2',
-  '19e6c3ef459f2ffb', 'd7499bbe2ccfee41', 'd940b56413af5848', 'e30d23049c0ea9ff',
-  '6cb784e0f985cba2', 'ce0e4304b56943bd', '999e2d2bcd690e4d', '28bec65567c5c658',
-  'aa30f8d98fb04747', 'fb27d3cb1bc845c7', 'fd30764f345bffaa', 'a486e823ce80f8aa',
-  '83c21c407bf67ecf', '34294d604ee08a0b', 'ce9ade5cb105d1f6', 'aa105eae7db87d85',
-  '91324c45374f5237', '63a92249b5d0ad66',
-]);
-const TICKET_PREFIX = new Set(['ec3c161597b11999']);
 const TERM_PATTERNS = [
   /(\.[a-z0-9_-]{2,63})(?![a-z0-9_-])/gi,
   /([a-z0-9_][a-z0-9_-]+)/gi,
   // Check overlapping dotted pairs without rescanning every suffix of long words.
   /(?<![a-z0-9])(?=([a-z0-9]+\.[a-z0-9]+))/gi,
 ];
-const SKIP_DIRS = new Set(['node_modules', '.git', 'coverage', 'dist']);
+const SKIP_DIRS = new Set(['node_modules', '.git']);
 const EXACT_FAKE = new Set([
   'test-token',
   'secret-token',
@@ -54,11 +45,7 @@ const EXACT_FAKE = new Set([
   'race-token',
 ]);
 
-function fingerprint(token) {
-  return createHash('sha256').update(token.toLowerCase()).digest('hex').slice(0, 16);
-}
-
-export function findSecretHits(text, { terms = TERMS, ticketPrefixes = TICKET_PREFIX } = {}) {
+export function findSecretHits(text, { terms, fingerprints } = {}) {
   if (typeof text !== 'string' || text.length === 0) return [];
   const hits = [];
   for (const re of FORBIDDEN) {
@@ -67,6 +54,11 @@ export function findSecretHits(text, { terms = TERMS, ticketPrefixes = TICKET_PR
     if (EXACT_FAKE.has(match[0])) continue;
     hits.push({ value: match[0], pattern: String(re) });
   }
+  if (!terms?.size && !fingerprints?.size) return hits;
+  const restricted = (value) => {
+    const lower = value.toLowerCase();
+    return terms?.has(lower) || (fingerprints?.size && fingerprints.has(createHash('sha256').update(lower).digest('hex').slice(0, 16)));
+  };
   const disclosureText = text.replace(/\b(?:sha512-[a-z0-9+/]{86}==|sha256-[a-z0-9+/]{43}=)/gi, ' ');
   for (const [token] of disclosureText.matchAll(/[a-z0-9_.-]{2,}/gi)) {
     const candidates = new Set();
@@ -75,8 +67,11 @@ export function findSecretHits(text, { terms = TERMS, ticketPrefixes = TICKET_PR
     }
     const spaced = token.replace(/(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])/g, ' ');
     const words = spaced.split(/[-_.\s]+/).filter(Boolean);
-    for (let i = 1; i < words.length; i++) {
-      for (const sep of ['-', '_', '.', '']) candidates.add(words[i - 1] + sep + words[i]);
+    for (let i = 0; i < words.length; i++) {
+      for (let n = 2; n <= 4 && i + n <= words.length; n++) {
+        const parts = words.slice(i, i + n);
+        for (const sep of ['-', '_', '.', '']) candidates.add(parts.join(sep));
+      }
     }
     for (const variant of new Set([token, spaced])) {
       for (const [part] of variant.matchAll(/[a-z0-9]{3,}/gi)) candidates.add(part);
@@ -88,7 +83,7 @@ export function findSecretHits(text, { terms = TERMS, ticketPrefixes = TICKET_PR
       }
     }
     for (const value of candidates) {
-      if (terms.has(fingerprint(value))) hits.push({ value, pattern: 'disclosure: restricted term' });
+      if (restricted(value)) hits.push({ value, pattern: 'disclosure: restricted term' });
     }
   }
   for (const pattern of [
@@ -96,27 +91,28 @@ export function findSecretHits(text, { terms = TERMS, ticketPrefixes = TICKET_PR
     /(?<![a-z0-9])([a-z]{2,5})-[a-z]{2,6}-\d{3,5}(?![a-z0-9])/gi,
   ]) {
     for (const [ticket, prefix] of disclosureText.matchAll(pattern)) {
-      if (ticketPrefixes.has(fingerprint(prefix))) hits.push({ value: ticket, pattern: 'disclosure: ticket ID' });
+      if (restricted(prefix)) hits.push({ value: ticket, pattern: 'disclosure: ticket ID' });
     }
   }
   return hits;
 }
 
-function walk(dir, out = []) {
+function walk(dir, out = [], isRoot = true) {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
-    if (SKIP_DIRS.has(entry.name)) continue;
     const path = join(dir, entry.name);
-    if (entry.isDirectory()) walk(path, out);
-    else if (entry.isFile()) out.push(path);
+    if (entry.isDirectory()) {
+      if (SKIP_DIRS.has(entry.name) || (isRoot && ['coverage', 'dist'].includes(entry.name))) continue;
+      walk(path, out, false);
+    } else if (entry.isFile() || entry.isSymbolicLink()) out.push({ path, symlink: entry.isSymbolicLink() });
   }
   return out;
 }
 
 export function scanTree(root, options) {
   const hits = [];
-  for (const path of walk(root)) {
+  for (const { path, symlink } of walk(root)) {
     const label = relative(root, path).replaceAll('\\', '/');
-    hits.push(...scanBuffer(label, readFileSync(path), options));
+    hits.push(...scanBuffer(label, symlink ? '' : readFileSync(path), options));
   }
   return hits;
 }
@@ -124,33 +120,34 @@ export function scanTree(root, options) {
 export function scanPackFiles(root, options) {
   const windows = process.platform === 'win32';
   const failure = new Error('npm pack scan failed.');
-  let output, packages, rootPkg;
+  let directory;
   try {
-    output = execFileSync(windows ? 'npm.cmd' : 'npm', ['pack', '--dry-run', '--json', '--ignore-scripts'], {
+    const temp = realpathSync(tmpdir());
+    if ((temp + sep).startsWith(realpathSync(root) + sep)) throw failure;
+    directory = mkdtempSync(join(temp, 'scan-pack-'));
+    const args = ['pack', '--json', '--ignore-scripts', '--workspaces=false', '--pack-destination', directory];
+    const output = execFileSync(windows ? 'npm.cmd' : 'npm', args, {
       cwd: root, encoding: 'utf8', shell: windows, stdio: ['ignore', 'pipe', 'pipe'],
     });
+    const parsed = JSON.parse(output);
+    const packages = Array.isArray(parsed) ? parsed : [parsed];
+    const rootPkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
+    const [packed] = packages;
+    if (packages.length !== 1 || !rootPkg?.name || !rootPkg.version ||
+        packed?.name !== rootPkg.name || packed.version !== rootPkg.version) throw failure;
+    const files = readdirSync(directory, { withFileTypes: true });
+    if (files.length !== 1 || !files[0].isFile() || files[0].name !== packed.filename ||
+        !packed.filename.endsWith('.tgz')) throw failure;
+    // ponytail: scan tar headers and contents together, parse entries if per-file reports are needed.
+    return scanBuffer('npm pack', gunzipSync(readFileSync(join(directory, packed.filename))), options);
   } catch (error) {
-    // execFileSync includes npm stderr in the thrown error even when piped.
     if (Number.isInteger(error?.status)) throw new Error(`npm pack failed (${error.status}).`);
     throw failure;
-  }
-  try {
-    const parsed = JSON.parse(output);
-    packages = Array.isArray(parsed) ? parsed : [parsed];
-    rootPkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
-  } catch { throw failure; }
-  if (packages.length !== 1) throw new Error('Expected exactly one package from npm pack.');
-  if (!rootPkg?.name || !rootPkg.version ||
-      packages[0]?.name !== rootPkg.name || packages[0].version !== rootPkg.version) throw failure;
-  const { files } = packages[0];
-  if (!Array.isArray(files) || !files.length) throw new Error('npm pack returned no files.');
-  const hits = [];
-  try {
-    for (const { path } of files) {
-      hits.push(...scanBuffer(path, readFileSync(join(root, path)), options));
+  } finally {
+    if (directory) {
+      try { rmSync(directory, { recursive: true, force: true }); } catch { throw failure; }
     }
-  } catch { throw failure; }
-  return hits;
+  }
 }
 
 export function scanBuffer(label, buffer, options) {
@@ -181,8 +178,22 @@ export function report(hits, stream = process.stderr) {
 const invoked = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (invoked) {
   try {
-    const root = resolve(import.meta.dirname, '..');
-    process.exitCode = report([...scanTree(root), ...scanPackFiles(root)]);
+    const root = realpathSync(resolve(import.meta.dirname, '..'));
+    const file = process.env.DISCLOSURE_DENYLIST_FILE;
+    const options = { terms: new Set(), fingerprints: new Set() };
+    if (file !== undefined) {
+      const path = realpathSync(file);
+      if (path.startsWith(root + sep) || !statSync(path).isFile()) throw new Error('Invalid deny-list.');
+      const text = new TextDecoder('utf-8', { fatal: true }).decode(readFileSync(path));
+      for (const line of text.split('\n')) {
+        const term = line.trim();
+        if (!term || term.startsWith('#')) continue;
+        if (/^[a-f0-9]{16}$/.test(term)) options.fingerprints.add(term);
+        else options.terms.add(term.toLowerCase());
+      }
+      if (!options.terms.size && !options.fingerprints.size) throw new Error('Empty deny-list.');
+    }
+    process.exitCode = report([...scanTree(root, options), ...scanPackFiles(root, options)]);
   } catch {
     process.stderr.write('secret-scan FAIL\nscanner error\n');
     process.exit(1);

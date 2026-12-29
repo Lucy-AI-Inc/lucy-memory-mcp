@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import childProcess from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { copyFileSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdtempSync, mkdirSync, symlinkSync, writeFileSync, rmSync } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -100,33 +100,70 @@ test('constructed samples match scanner signatures while ordinary text does not'
 });
 
 const restrictedTerm = 'synthetic_internal_term';
-const fingerprint = (term) => createHash('sha256').update(term).digest('hex').slice(0, 16);
 const synthetic = {
-  terms: new Set([restrictedTerm, '.syntheticdot', 'synthetic.ext', '_synthetic'].map(fingerprint)),
-  ticketPrefixes: new Set([fingerprint('syn')]),
+  terms: new Set([restrictedTerm, '.syntheticdot', 'synthetic.ext', '_synthetic', 'syn']),
 };
+
+test('CLI uses an optional external deny-list for both tree and pack scans and fails closed', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'scan-list-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const root = join(dir, 'repo');
+  mkdirSync(join(root, 'scripts'), { recursive: true });
+  const cli = join(root, 'scripts', 'scan-secrets.mjs');
+  copyFileSync(new URL('../../scripts/scan-secrets.mjs', import.meta.url), cli);
+  writeFileSync(join(root, 'package.json'), JSON.stringify({ name: 'scan-test', version: '1.0.0', files: ['dist'] }));
+  const notes = join(root, 'notes.txt');
+  writeFileSync(notes, 'syntheticInternalTerm');
+  mkdirSync(join(root, 'dist'));
+  writeFileSync(join(root, 'dist', 'notes.txt'), 'SYNTHETICLEGACY');
+  const run = (file) => childProcess.spawnSync(process.execPath, [cli], {
+    encoding: 'utf8', env: { ...process.env, DISCLOSURE_DENYLIST_FILE: file },
+  });
+  assert.equal(run().status, 0);
+  const list = join(dir, 'list');
+  const link = join(dir, 'link');
+  symlinkSync(notes, link);
+  writeFileSync(list, '\n # comment\n');
+  for (const file of ['', join(dir, 'missing'), notes, link, list]) {
+    const result = run(file);
+    assert.equal(result.status, 1);
+    assert.equal(result.stdout, '');
+    assert.equal(result.stderr, 'secret-scan FAIL\nscanner error\n');
+  }
+  const legacy = createHash('sha256').update('syntheticlegacy').digest('hex').slice(0, 16);
+  writeFileSync(list, `# comment\r\n\n ${restrictedTerm.toUpperCase()} \r\n${legacy}\n`);
+  const result = run(list);
+  assert.equal(result.status, 1);
+  assert.equal(result.stderr, 'secret-scan FAIL\nnotes.txt: disclosure: restricted term\nnpm pack: disclosure: restricted term\n');
+});
 
 test('disclosure scan matches exact terms and bounded ticket IDs case-insensitively', () => {
   for (const text of [restrictedTerm, 'environment.SYNTHETIC_INTERNAL_TERM', `(${restrictedTerm}.)`,
     `${restrictedTerm}.test`, '.syntheticdot/file', 'file.syntheticdot/', 'lib.synthetic.ext', '_synthetic:',
-    `other-${restrictedTerm}`, 'SYN-123', 'see SYN-12345!', 'sYn-456', 'SYN-MCP-025',
-    'fix-SYN-123.md', 'test_SYN-123_case', 'fix-SYN-MCP-025_case']) {
+    `other-${restrictedTerm}`, 'SYN']) {
     assert.equal(findSecretHits(text, synthetic).length, 1, text);
   }
-  for (const text of ['ordinary text and package metadata', '.syntheticdot-extra',
-    'syntheticdot', 'SYN-12', 'SYN-123456', 'xSYN-123', 'SYN-123a', 'DOC-123', 'DOC-MCP-025']) {
+  for (const text of ['ordinary text and package metadata', '.syntheticdot-extra', 'syntheticdot']) {
     assert.deepEqual(findSecretHits(text, synthetic), [], text);
+  }
+  const tickets = (text) => findSecretHits(text, synthetic).filter((hit) => hit.pattern === 'disclosure: ticket ID');
+  for (const text of ['SYN-123', 'see SYN-12345!', 'sYn-456', 'SYN-TEST-123',
+    'fix-SYN-123.md', 'test_SYN-123_case', 'fix-SYN-TEST-123_case']) {
+    assert.equal(tickets(text).length, 1, text);
+  }
+  for (const text of ['SYN-12', 'SYN-123456', 'xSYN-123', 'SYN-123a', 'DOC-123', 'DOC-TEST-123']) {
+    assert.deepEqual(tickets(text), [], text);
   }
 });
 
 test('disclosure scan checks identifier segments but skips base64 integrity strings', () => {
-  const options = { terms: new Set(['synthetic', 'my'].map(fingerprint)) };
+  const options = { terms: new Set(['synthetic', 'my']) };
   for (const text of ['other-synthetic_term', 'MY_SYNTHETIC_TERM_KEY', 'deploy-synthetic.mjs',
     'mySyntheticTerm', 'HTTPSyntheticTerm', 'other-synthetic-term']) {
     assert.equal(findSecretHits(text, options).length, 1, text);
   }
   for (const term of ['synthetic-term', 'synthetic_term']) {
-    assert.equal(findSecretHits(`other-${term}_key`, { terms: new Set([fingerprint(term)]) }).length, 1);
+    assert.equal(findSecretHits(`other-${term}_key`, { terms: new Set([term]) }).length, 1);
   }
   for (const text of ['ordinary text', 'MY_PUBLIC_KEY', 'deploy-syntheticdata.mjs',
     `sha512-synthetic+${'A'.repeat(66)}/synthetic==`, `sha256-synthetic+${'A'.repeat(33)}=`,
@@ -140,12 +177,29 @@ test('mixed identifier boundaries detect restricted compounds in contents and re
     ['_syn', '_syn-extra'], ['_syn', '_syn_extra'], ['_syn', 'prefix-_syn.extra'], ['_synterm', '_synTerm-more'],
     ['synthetic-term', 'mySynthetic_termKey'], ['synthetic_term', 'other-syntheticTermKey'],
     ['synthetic.ext', 'mySynthetic.extKey'], ['syntheticterm', 'synthetic-termKey'],
-    [restrictedTerm, `${restrictedTerm}Key`],
+    [restrictedTerm, `${restrictedTerm}Key`], [restrictedTerm, 'syntheticInternalTerm'],
+    [restrictedTerm, 'synthetic-internal-term'], [restrictedTerm, 'synthetic_internalTerm'],
+    ['synthetic.internal.term.key', 'mySyntheticInternalTermKeyValue'],
   ]) {
-    const options = { terms: new Set([fingerprint(term)]) };
+    const options = { terms: new Set([term]) };
     assert.deepEqual(scanBuffer('notes', Buffer.from(text), options), ['notes: disclosure: restricted term'], text);
     assert.deepEqual(scanBuffer(`lib/${text}.js`, Buffer.alloc(0), options), ['[redacted path]: disclosure: restricted term'], text);
   }
+});
+
+test('tree scan skips only root build outputs and checks symlink names without following links', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'lucy-scan-tree-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  for (const dir of ['dist', 'coverage', 'docs/dist', 'docs/coverage', 'docs/node_modules', 'docs/.git']) {
+    mkdirSync(join(root, dir), { recursive: true });
+    writeFileSync(join(root, dir, 'notes.txt'), restrictedTerm);
+  }
+  symlinkSync('missing', join(root, `${restrictedTerm}.txt`));
+  assert.deepEqual(scanTree(root, synthetic).sort(), [
+    '[redacted path]: disclosure: restricted term',
+    'docs/coverage/notes.txt: disclosure: restricted term',
+    'docs/dist/notes.txt: disclosure: restricted term',
+  ]);
 });
 
 test('scanBuffer detects UTF-16 restricted terms and deduplicates reports across encodings', () => {
@@ -170,28 +224,44 @@ test('pack scan skips lifecycle scripts and checks included paths and contents o
   assert.deepEqual(scanPackFiles(root, synthetic), []);
 
   writeFileSync(join(dist, `${restrictedTerm}.txt`), 'public notes');
+  assert.deepEqual(scanPackFiles(root, synthetic), ['npm pack: disclosure: restricted term']);
   writeFileSync(join(dist, 'notes.txt'), 'SYN-123');
   writeFileSync(join(dist, 'key.txt'), sampleCloudAccessKey());
   const hits = scanPackFiles(root, synthetic);
   assert.equal(hits.length, 3);
-  assert.ok(hits.some((hit) => hit.includes('notes.txt')));
-  assert.ok(hits.some((hit) => hit.includes('key.txt')));
+  assert.ok(hits.includes('npm pack: disclosure: ticket ID'));
+  assert.ok(hits.some((hit) => hit.startsWith('npm pack: /')));
   assert.ok(hits.every((hit) => !hit.includes(restrictedTerm)));
 });
 
-test('pack scan redacts npm errors and rejects multiple workspace packages', (t) => {
+test('pack scan redacts npm errors and selects the root even when workspaces are enabled', (t) => {
   const root = mkdtempSync(join(tmpdir(), 'lucy-scan-workspaces-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   writeFileSync(join(root, 'package.json'), '{');
   assert.throws(() => scanPackFiles(root), /^Error: npm pack failed \(\d+\)\.$/);
 
   writeFileSync(join(root, '.npmrc'), 'workspaces=true\n');
-  writeFileSync(join(root, 'package.json'), JSON.stringify({ private: true, workspaces: ['one', 'two'] }));
+  writeFileSync(join(root, 'package.json'), JSON.stringify({
+    name: 'scan-root', version: '1.0.0', private: true, workspaces: ['one', 'two'], files: ['notes.txt'],
+  }));
   for (const name of ['one', 'two']) {
     mkdirSync(join(root, name));
     writeFileSync(join(root, name, 'package.json'), JSON.stringify({ name, version: '1.0.0' }));
   }
-  assert.throws(() => scanPackFiles(root), /exactly one package/);
+  writeFileSync(join(root, 'notes.txt'), sampleCloudAccessKey());
+  const workspaceNotes = join(root, 'one', 'notes.txt');
+  writeFileSync(workspaceNotes, restrictedTerm);
+  assert.deepEqual(scanPackFiles(root, synthetic), scanBuffer('npm pack', sampleCloudAccessKey(), synthetic));
+
+  const { execFileSync } = childProcess;
+  t.mock.method(childProcess, 'execFileSync', (...args) => {
+    const output = execFileSync(...args);
+    writeFileSync(workspaceNotes, 'public notes');
+    return output;
+  });
+  syncBuiltinESMExports();
+  t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); });
+  assert.deepEqual(scanPackFiles(join(root, 'one'), synthetic), ['npm pack: disclosure: restricted term']);
 });
 
 test('pack scan redacts malformed metadata and missing files and rejects mismatched identities', (t) => {
@@ -199,9 +269,14 @@ test('pack scan redacts malformed metadata and missing files and rejects mismatc
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const pkg = { name: 'scan-test', version: '1.0.0' };
   const manifest = join(root, 'package.json');
-  const packed = { ...pkg, files: [{ path: 'package.json' }] };
+  const packed = { ...pkg, filename: 'scan-test.tgz' };
   let output = JSON.stringify([packed]);
-  t.mock.method(childProcess, 'execFileSync', () => output);
+  let directory;
+  t.mock.method(childProcess, 'execFileSync', (_, args) => {
+    directory = args[args.indexOf('--pack-destination') + 1];
+    writeFileSync(join(directory, packed.filename), gzipSync('public notes'));
+    return output;
+  });
   syncBuiltinESMExports();
   t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); });
 
@@ -211,9 +286,13 @@ test('pack scan redacts malformed metadata and missing files and rejects mismatc
   assert.throws(() => scanPackFiles(root), redacted);
   writeFileSync(manifest, JSON.stringify(pkg));
   assert.deepEqual(scanPackFiles(root), []);
-  for (const change of [{ name: 'workspace' }, { version: '2.0.0' }, { files: [{ path: restrictedTerm }] }]) {
+  assert.equal(existsSync(directory), false);
+  output = JSON.stringify([packed, packed]);
+  assert.throws(() => scanPackFiles(root), redacted);
+  for (const change of [{ name: 'workspace' }, { version: '2.0.0' }, { filename: restrictedTerm }]) {
     output = JSON.stringify([{ ...packed, ...change }]);
     assert.throws(() => scanPackFiles(root), redacted);
+    assert.equal(existsSync(directory), false);
   }
   output = restrictedTerm;
   assert.throws(() => scanPackFiles(root), redacted);
