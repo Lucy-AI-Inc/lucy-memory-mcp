@@ -78,15 +78,12 @@ test('npm pack dry-run allowlist excludes private governance and development art
   assert.equal(names.includes('package-lock.json'), false);
 });
 
-test('public package source contains no private host or certifier references', () => {
+test('public package source contains no absolute user home paths or hardcoded credentials', () => {
   const roots = ['src', 'schemas', 'contracts', 'scripts/lib'].map((name) => resolve(root, name));
-  const privateHostPath = ['/home', ['golden', 'goose'].join('_')].join('/');
-  const privateCertifierDirectory = ['.lucy', 'certifier'].join('-');
   for (const path of roots.flatMap(files)) {
     if (statSync(path).size > 2_000_000) continue;
     const text = readFileSync(path, 'utf8');
-    assert.equal(text.includes(privateHostPath), false);
-    assert.equal(text.includes(privateCertifierDirectory), false);
+    assert.doesNotMatch(text, /\/(?:home|Users)\/[^/\s'"]+/);
     assert.doesNotMatch(text, /(?:password|api[_-]?key|bearer[_-]?token)\s*[=:]\s*['"][^'"]{8,}['"]/i);
   }
 });

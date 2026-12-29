@@ -143,6 +143,11 @@ test('CLI uses an optional external deny-list for both tree and pack scans and f
   writeFileSync(notes, createHash('sha256').update(legacy).digest('hex').slice(0, 16));
   writeFileSync(list, legacy);
   assert.equal(run(list).stderr, result.stderr);
+
+  writeFileSync(notes, 'see #123');
+  writeFileSync(join(root, 'dist', 'notes.txt'), 'mySyntheticTerm_extKey');
+  writeFileSync(list, '# comment\r\\#123\rsyntheticterm.ext\r');
+  assert.equal(run(list).stderr, result.stderr);
 });
 
 test('literal fingerprints of legacy and plaintext terms are restricted and redacted', () => {
@@ -188,8 +193,22 @@ test('disclosure scan checks identifier segments but skips base64 integrity stri
   }
 });
 
+test('plaintext terms ignore mixed separators only within identifier boundaries', () => {
+  const options = { terms: new Set(['syntheticterm.ext']) };
+  for (const text of ['mySyntheticTerm_extKey', 'mySynthetic/Term-extKey', 'synthetictermext']) {
+    assert.deepEqual(scanBuffer('notes', text, options), ['notes: disclosure: restricted term']);
+    assert.deepEqual(scanBuffer(`lib/${text}.js`, '', options), ['[redacted path]: disclosure: restricted term']);
+  }
+  for (const text of ['syntheticterm ext', 'syntheticterm\next', 'mysyntheticterm_ext', 'syntheticterm_extkey']) {
+    assert.deepEqual(findSecretHits(text, options), []);
+  }
+});
+
 test('mixed identifier boundaries detect restricted compounds in contents and redact paths', () => {
   for (const [term, text] of [
+    ['.synthetic.dot-name', '.synthetic.dot-name'], ['_synthetic.dot-name', '_synthetic.dot-name'],
+    ['/synthetic/path.ext', 'dir/synthetic/path.ext'],
+    ['.synthetic/a_b-c.d/e_f-g.h', 'dir/.synthetic/a_b-c.d/e_f-g.h'],
     ['zinnia-form.example', 'Zinnia-Form.Example'], ['zinnia-org/example-repo', 'zinnia-org/EXAMPLE-repo'],
     ['zinnia-form.example', 'myZinnia-form.exampleKey'], ['zinnia-org/example-repo', 'myZinnia-org/example-repoKey'],
     ['zinnia-form.example', 'myZinniaFormExampleKey'], ['zinnia-form.example', 'myZinnia.form_exampleKey'],
@@ -313,10 +332,14 @@ test('pack scan redacts malformed metadata and missing files and rejects mismatc
   header.write('00000000000', 124);
   header.write('ustar', 257);
   header.write('package/zinnia-org', 345);
+  const manifestHeader = Buffer.alloc(512);
+  manifestHeader.write('package/package.json');
+  manifestHeader.write('00000000000', 124);
+  let entries = [manifestHeader, header];
   let directory;
   t.mock.method(childProcess, 'execFileSync', (_, args) => {
     directory = args[args.indexOf('--pack-destination') + 1];
-    writeFileSync(join(directory, packed.filename), gzipSync(header));
+    writeFileSync(join(directory, packed.filename), gzipSync(Buffer.concat(entries)));
     return output;
   });
   syncBuiltinESMExports();
@@ -327,6 +350,11 @@ test('pack scan redacts malformed metadata and missing files and rejects mismatc
   writeFileSync(manifest, restrictedTerm);
   assert.throws(() => scanPackFiles(root), redacted);
   writeFileSync(manifest, JSON.stringify(pkg));
+  entries = [Buffer.alloc(1024)];
+  assert.throws(() => scanPackFiles(root), redacted);
+  entries = [header];
+  assert.throws(() => scanPackFiles(root), redacted);
+  entries = [manifestHeader, header];
   assert.deepEqual(scanPackFiles(root), []);
   assert.equal(existsSync(directory), false);
   assert.deepEqual(scanPackFiles(root, { terms: new Set(['zinnia-org/example-repo']) }), ['npm pack: disclosure: restricted term']);

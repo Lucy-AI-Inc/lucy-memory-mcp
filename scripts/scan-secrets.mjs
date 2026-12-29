@@ -61,13 +61,13 @@ export function findSecretHits(text, { terms, fingerprints } = {}) {
     for (const term of terms ?? []) exact.add(fingerprint(term));
   }
   const compounds = new Map();
-  // ponytail: bound unknown legacy spans to eight words, use plaintext for longer compounds.
-  let maxWords = 8;
+  const internalSeparators = /(?!^)[-_./]+/g;
+  let maxWords = fingerprints?.size ? Infinity : 0;
   for (const term of terms ?? []) {
-    const parts = term.split(/[-_./]+/);
-    if (parts.length < 2 || !parts[0]) continue;
-    compounds.set(term.replace(/[-_.]+/g, '-'), term);
-    maxWords = Math.max(maxWords, parts.length);
+    if (term.length < 3) continue;
+    const key = term.replace(internalSeparators, '');
+    compounds.set(key, term);
+    maxWords = Math.max(maxWords, key.length);
   }
   const candidates = new Set();
   const legacy = new Set();
@@ -75,21 +75,23 @@ export function findSecretHits(text, { terms, fingerprints } = {}) {
     for (const [part] of token.matchAll(/\.[a-z0-9_-]{2,63}(?![a-z0-9_-])/gi)) candidates.add(part);
     for (const [part] of token.matchAll(/[a-z0-9_][a-z0-9_-]+/gi)) candidates.add(part);
     const spaced = token.replace(/(?<=[\p{Ll}\p{N}])(?=\p{Lu})|(?<=\p{Lu})(?=\p{Lu}\p{Ll})/gu, ' ');
-    for (const variant of new Set([token, spaced])) {
-      for (const [part] of variant.matchAll(/[\p{L}\p{N}]{3,}/gu)) candidates.add(part);
-      for (const [part] of variant.matchAll(/(?<![a-z0-9])_[a-z0-9]+/gi)) candidates.add(part);
-    }
     const words = [...spaced.matchAll(/[\p{L}\p{N}]+/gu)];
     for (let i = 0; i < words.length; i++) {
-      for (let j = i + 1; j < words.length && j < i + maxWords; j++) {
-        const span = spaced.slice(words[i].index, words[j].index + words[j][0].length);
+      const start = words[i].index;
+      const prefix = spaced.charAt(start - 1);
+      for (let j = i; j < words.length && j < i + maxWords; j++) {
+        const end = words[j].index + words[j][0].length;
+        const span = spaced.slice(start, end);
         const original = span.replaceAll(' ', '');
-        candidates.add(original);
+        if (original.length >= 3) candidates.add(original);
+        if (/[-_/]/.test(prefix) || (prefix === '.' && !/[-_ ]/.test(spaced.charAt(end)))) {
+          candidates.add(prefix + original);
+        }
+        // ponytail: bound speculative legacy rewrites to eight words, use plaintext for longer variants.
+        if (!fingerprints?.size || j === i || j >= i + 8) continue;
         const key = span.replace(/[-_. ]+/g, '-');
-        const compound = compounds.get(key.toLowerCase());
-        if (compound && compound !== original.toLowerCase()) candidates.add(compound);
         candidates.add(key.replaceAll('-', ''));
-        if (fingerprints?.size) legacy.add(key);
+        legacy.add(key);
       }
     }
   }
@@ -108,8 +110,10 @@ export function findSecretHits(text, { terms, fingerprints } = {}) {
     }
   }
   for (const value of candidates) {
-    if (!restricted(value)) continue;
-    exact.delete(value.toLowerCase());
+    const lower = value.toLowerCase();
+    const compound = compounds.get(lower.replace(internalSeparators, ''));
+    if (!compound && !restricted(value)) continue;
+    exact.delete(compound ?? lower);
     hits.push({ value, pattern: 'disclosure: restricted term' });
   }
   const lower = disclosureText.toLowerCase();
@@ -180,6 +184,7 @@ export function scanPackFiles(root, options) {
     const tar = gunzipSync(readFileSync(join(directory, packed.filename)));
     if (!tar.length || tar.length % 512) throw failure;
     const hits = new Set();
+    let hasManifest = false;
     for (let offset = 0; offset < tar.length;) {
       const header = tar.subarray(offset, offset + 512);
       offset += 512;
@@ -190,6 +195,7 @@ export function scanPackFiles(root, options) {
       const size = parseInt(octal, 8);
       if (offset + size > tar.length) throw failure;
       const name = [field(345, 500), field(0, 100)].filter(Boolean).join('/');
+      if (name === 'package/package.json' && ['', '0'].includes(field(156, 157))) hasManifest = true;
       const link = field(157, 257);
       // ponytail: scan GNU and pax records as separate payloads, resolve overrides for per-entry labels.
       for (const bytes of [name, link, tar.subarray(offset, offset + size)]) {
@@ -197,6 +203,7 @@ export function scanPackFiles(root, options) {
       }
       offset += Math.ceil(size / 512) * 512;
     }
+    if (!hasManifest) throw failure;
     return [...hits];
   } catch (error) {
     if (Number.isInteger(error?.status)) throw new Error(`npm pack failed (${error.status}).`);
@@ -248,9 +255,10 @@ if (invoked) {
       const path = realpathSync(file);
       if (path.startsWith(root + sep) || !statSync(path).isFile()) throw new Error('Invalid deny-list.');
       const text = new TextDecoder('utf-8', { fatal: true }).decode(readFileSync(path));
-      for (const line of text.split('\n')) {
-        const term = line.trim().toLowerCase();
-        if (!term || term.startsWith('#')) continue;
+      for (const line of text.split(/\r\n?|\n/)) {
+        const entry = line.trim().toLowerCase();
+        if (!entry || entry.startsWith('#')) continue;
+        const term = entry.replace(/^\\#/, '#');
         if (/^[a-f0-9]{16}$/.test(term)) options.fingerprints.add(term);
         options.terms.add(term);
       }
