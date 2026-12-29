@@ -35,7 +35,7 @@ const TERMS = new Set([
 const TICKET_PREFIX = new Set(['ec3c161597b11999']);
 const TERM_PATTERNS = [
   /(\.[a-z0-9_-]{2,63})(?![a-z0-9_-])/gi,
-  /([a-z0-9_][a-z0-9_-]{1,63})/gi,
+  /([a-z0-9_][a-z0-9_-]+)/gi,
   // Check overlapping dotted pairs without rescanning every suffix of long words.
   /(?<![a-z0-9])(?=([a-z0-9]+\.[a-z0-9]+))/gi,
 ];
@@ -67,12 +67,17 @@ export function findSecretHits(text, { terms = TERMS, ticketPrefixes = TICKET_PR
     if (EXACT_FAKE.has(match[0])) continue;
     hits.push({ value: match[0], pattern: String(re) });
   }
+  const disclosureText = text.replace(/\b(?:sha512-[a-z0-9+/]{86}==|sha256-[a-z0-9+/]{43}=)/gi, ' ');
   for (const pattern of TERM_PATTERNS) {
-    for (const [, token] of text.matchAll(pattern)) {
+    for (const [, token] of disclosureText.matchAll(pattern)) {
       if (terms.has(fingerprint(token))) hits.push({ value: token, pattern: 'disclosure: restricted term' });
+      if (token.includes('.') || !/[-_]/.test(token)) continue;
+      for (const part of token.split(/[-_]/)) {
+        if (part.length >= 3 && terms.has(fingerprint(part))) hits.push({ value: part, pattern: 'disclosure: restricted term' });
+      }
     }
   }
-  for (const [ticket, prefix] of text.matchAll(/\b([a-z]{2,5})-(\d{3,5})\b/gi)) {
+  for (const [ticket, prefix] of disclosureText.matchAll(/\b([a-z]{2,5})-(?:[a-z]{2,6}-)?(\d{3,5})\b/gi)) {
     if (ticketPrefixes.has(fingerprint(prefix))) hits.push({ value: ticket, pattern: 'disclosure: ticket ID' });
   }
   return hits;
@@ -99,18 +104,23 @@ export function scanTree(root, options) {
 
 export function scanPackFiles(root, options) {
   const windows = process.platform === 'win32';
-  const output = execFileSync(windows ? 'npm.cmd' : 'npm', ['pack', '--dry-run', '--json', '--ignore-scripts'], {
-    cwd: root, encoding: 'utf8', shell: windows,
-  });
+  let output;
+  try {
+    output = execFileSync(windows ? 'npm.cmd' : 'npm', ['pack', '--dry-run', '--json', '--ignore-scripts'], {
+      cwd: root, encoding: 'utf8', shell: windows, stdio: ['ignore', 'pipe', 'pipe'],
+    });
+  } catch (error) {
+    // execFileSync includes npm stderr in the thrown error even when piped.
+    throw new Error(`npm pack failed (${error.status ?? error.signal ?? error.code}).`);
+  }
   const parsed = JSON.parse(output);
   const packages = Array.isArray(parsed) ? parsed : [parsed];
-  if (!packages.length) throw new Error('npm pack returned no packages.');
+  if (packages.length !== 1) throw new Error('Expected exactly one package from npm pack.');
+  const { files } = packages[0];
+  if (!Array.isArray(files) || !files.length) throw new Error('npm pack returned no files.');
   const hits = [];
-  for (const { files } of packages) {
-    if (!Array.isArray(files) || !files.length) throw new Error('npm pack returned no files.');
-    for (const { path } of files) {
-      hits.push(...scanBuffer(path, readFileSync(join(root, path)), options));
-    }
+  for (const { path } of files) {
+    hits.push(...scanBuffer(path, readFileSync(join(root, path)), options));
   }
   return hits;
 }

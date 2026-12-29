@@ -58,8 +58,7 @@ test('loopback HTTP requires explicit non-production opt-in', () => {
   const config = loadHostedMcpConfig(local);
   assert.equal(config.allowInsecureLoopback, true);
   assert.equal(config.oauthIssuer, 'http://127.0.0.1:3192');
-  assert.equal(loadHostedMcpConfig({ ...local, HOSTED_MCP_ENVIRONMENT: undefined }).allowInsecureLoopback, true);
-  for (const value of ['production', ' ProDuction ', 'unknown', '', 'test\n', 1]) {
+  for (const value of [undefined, 'production', ' ProDuction ', 'unknown', '', 'test\n', 1]) {
     assert.throws(() => loadHostedMcpConfig({ ...local, HOSTED_MCP_ENVIRONMENT: value }));
   }
   for (const value of ['production', ' PRODUCTION ', 'production\0']) {

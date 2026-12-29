@@ -85,9 +85,7 @@ export function loadHostedMcpConfig(environment = process.env) {
   if (allowInsecureLoopback || authMode === 'staging-static-bearer') {
     const deploymentEnv = environmentName(environment.HOSTED_MCP_ENVIRONMENT);
     const nodeEnv = environmentName(environment.NODE_ENV);
-    if (nodeEnv === 'production') invalid();
-    if (authMode === 'staging-static-bearer' && deploymentEnv === undefined) invalid();
-    if (deploymentEnv !== undefined && !NON_PROD_ENVIRONMENTS.has(deploymentEnv)) invalid();
+    if (!NON_PROD_ENVIRONMENTS.has(deploymentEnv) || nodeEnv === 'production') invalid();
   }
 
   const canonicalUrl = absoluteUrl(environment.HOSTED_MCP_CANONICAL_URL, { allowInsecureLoopback });

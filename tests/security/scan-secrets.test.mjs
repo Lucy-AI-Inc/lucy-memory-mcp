@@ -95,12 +95,23 @@ const synthetic = {
 test('disclosure scan matches exact terms and bounded ticket IDs case-insensitively', () => {
   for (const text of [restrictedTerm, 'environment.SYNTHETIC_INTERNAL_TERM', `(${restrictedTerm}.)`,
     `${restrictedTerm}.test`, '.syntheticdot/file', 'file.syntheticdot/', 'lib.synthetic.ext', '_synthetic:',
-    'SYN-123', 'see SYN-12345!', 'sYn-456']) {
+    'SYN-123', 'see SYN-12345!', 'sYn-456', 'SYN-MCP-025']) {
     assert.equal(findSecretHits(text, synthetic).length, 1, text);
   }
   for (const text of ['ordinary text and package metadata', `other-${restrictedTerm}`, '.syntheticdot-extra',
-    'syntheticdot', 'SYN-12', 'SYN-123456', 'DOC-123', `sha512-aa${restrictedTerm}BB==`]) {
+    'syntheticdot', 'SYN-12', 'SYN-123456', 'DOC-123', 'DOC-MCP-025', `sha512-aa${restrictedTerm}BB==`]) {
     assert.deepEqual(findSecretHits(text, synthetic), [], text);
+  }
+});
+
+test('disclosure scan checks identifier segments but skips base64 integrity strings', () => {
+  const options = { terms: new Set(['synthetic', 'my'].map(fingerprint)) };
+  for (const text of ['other-synthetic_term', 'MY_SYNTHETIC_TERM_KEY', 'deploy-synthetic.mjs']) {
+    assert.equal(findSecretHits(text, options).length, 1, text);
+  }
+  for (const text of ['ordinary text', 'MY_PUBLIC_KEY', 'deploy-syntheticdata.mjs',
+    `sha512-synthetic+${'A'.repeat(66)}/synthetic==`, `sha256-synthetic+${'A'.repeat(33)}=`]) {
+    assert.deepEqual(findSecretHits(text, options), [], text);
   }
 });
 
@@ -125,6 +136,21 @@ test('pack scan skips lifecycle scripts and checks included paths and contents o
   assert.ok(hits.some((hit) => hit.includes('notes.txt')));
   assert.ok(hits.some((hit) => hit.includes('key.txt')));
   assert.ok(hits.every((hit) => !hit.includes(restrictedTerm)));
+});
+
+test('pack scan redacts npm errors and rejects multiple workspace packages', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'lucy-scan-workspaces-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  writeFileSync(join(root, 'package.json'), '{');
+  assert.throws(() => scanPackFiles(root), /^Error: npm pack failed \(\d+\)\.$/);
+
+  writeFileSync(join(root, '.npmrc'), 'workspaces=true\n');
+  writeFileSync(join(root, 'package.json'), JSON.stringify({ private: true, workspaces: ['one', 'two'] }));
+  for (const name of ['one', 'two']) {
+    mkdirSync(join(root, name));
+    writeFileSync(join(root, name, 'package.json'), JSON.stringify({ name, version: '1.0.0' }));
+  }
+  assert.throws(() => scanPackFiles(root), /exactly one package/);
 });
 
 test('gzipped archive scan decompresses and detects planted credentials', () => {
