@@ -26,10 +26,14 @@ test('CLI scanner errors exit without exposing filesystem paths or a stack trace
   mkdirSync(join(root, 'scripts'));
   const cli = join(root, 'scripts', 'scan-secrets.mjs');
   copyFileSync(new URL('../../scripts/scan-secrets.mjs', import.meta.url), cli);
-  const result = childProcess.spawnSync(process.execPath, [cli], { encoding: 'utf8', env: { PATH: '' } });
-  assert.equal(result.status, 1);
-  assert.equal(result.stdout, '');
-  assert.equal(result.stderr, 'secret-scan FAIL\nscanner error\n');
+  const link = join(root, 'scan.mjs');
+  symlinkSync(cli, link);
+  for (const entry of [cli, link]) {
+    const result = childProcess.spawnSync(process.execPath, [entry], { encoding: 'utf8', env: { PATH: '' } });
+    assert.equal(result.status, 1);
+    assert.equal(result.stdout, '');
+    assert.equal(result.stderr, 'secret-scan FAIL\nscanner error\n');
+  }
 });
 
 test('repository scanner fails on real-looking secrets even under tests/ and fixtures/', () => {
@@ -187,6 +191,9 @@ test('disclosure scan checks identifier segments but skips base64 integrity stri
 test('mixed identifier boundaries detect restricted compounds in contents and redact paths', () => {
   for (const [term, text] of [
     ['zinnia-form.example', 'Zinnia-Form.Example'], ['zinnia-org/example-repo', 'zinnia-org/EXAMPLE-repo'],
+    ['zinnia-form.example', 'myZinnia-form.exampleKey'], ['zinnia-org/example-repo', 'myZinnia-org/example-repoKey'],
+    ['zinnia-form.example', 'myZinniaFormExampleKey'], ['zinnia-form.example', 'myZinnia.form_exampleKey'],
+    ['zinnia-form.example', 'myZinnia_formExampleKey'], ['zinnia-org/example-repo', 'myZinniaOrg/example_repoKey'],
     ['zinnia_form.long-name', 'zinnia_form.long-name'],
     ['_syn', '_syn-extra'], ['_syn', '_syn_extra'], ['_syn', 'prefix-_syn.extra'], ['_synterm', '_synTerm-more'],
     ['synthetic-term', 'mySynthetic_termKey'], ['synthetic_term', 'other-syntheticTermKey'],
@@ -195,9 +202,11 @@ test('mixed identifier boundaries detect restricted compounds in contents and re
     [restrictedTerm, 'synthetic-internal-term'], [restrictedTerm, 'synthetic_internalTerm'],
     ['synthetic.internal.term.key', 'mySyntheticInternalTermKeyValue'],
   ]) {
-    const options = { terms: new Set([term]) };
-    assert.deepEqual(scanBuffer('notes', Buffer.from(text), options), ['notes: disclosure: restricted term'], text);
-    assert.deepEqual(scanBuffer(`lib/${text}.js`, Buffer.alloc(0), options), ['[redacted path]: disclosure: restricted term'], text);
+    const hash = createHash('sha256').update(term).digest('hex').slice(0, 16);
+    for (const options of [{ terms: new Set([term]) }, { fingerprints: new Set([hash]) }]) {
+      assert.deepEqual(scanBuffer('notes', Buffer.from(text), options), ['notes: disclosure: restricted term'], text);
+      assert.deepEqual(scanBuffer(`lib/${text}.js`, '', options), ['[redacted path]: disclosure: restricted term'], text);
+    }
   }
   const options = { terms: new Set(['zinnia-form.example']) };
   assert.deepEqual(findSecretHits('azinnia-form.example zinnia-form.examples', options), []);
@@ -221,8 +230,10 @@ test('tree scan skips only root build outputs and checks symlink names and targe
   ]);
 });
 
-test('scanBuffer detects UTF-16 restricted terms and deduplicates reports across encodings', () => {
+test('scanBuffer detects UTF-8 and UTF-16 restricted terms and deduplicates reports across encodings', () => {
   const expected = ['notes: disclosure: restricted term'];
+  const term = 'zinnia-\u00e9toile';
+  assert.deepEqual(scanBuffer('notes', Buffer.from(term), { terms: new Set([term]) }), expected);
   const le = Buffer.from(restrictedTerm, 'utf16le');
   assert.deepEqual(scanBuffer('notes', le, synthetic), expected);
   assert.deepEqual(scanBuffer('notes', Buffer.from(`\ufeff${restrictedTerm}`, 'utf16le').swap16(), synthetic), expected);
@@ -336,6 +347,13 @@ test('pack scan redacts malformed metadata and missing files and rejects mismatc
   }
   output = restrictedTerm;
   assert.throws(() => scanPackFiles(root), redacted);
+});
+
+test('gzip scan checks the original filename even when decompression succeeds', () => {
+  const gzip = gzipSync('ordinary text');
+  gzip[3] |= 8;
+  const named = Buffer.concat([gzip.subarray(0, 10), Buffer.from(`${restrictedTerm}.txt\0`), gzip.subarray(10)]);
+  assert.deepEqual(scanBuffer('notes.gz', named, synthetic), ['notes.gz: disclosure: restricted term']);
 });
 
 test('gzipped archive scan decompresses and detects planted credentials', () => {

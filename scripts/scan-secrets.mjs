@@ -1,10 +1,10 @@
 #!/usr/bin/env node
+import { isAscii } from 'node:buffer';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative, resolve, sep } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { gunzipSync } from 'node:zlib';
 
 export const FORBIDDEN = [
@@ -24,12 +24,6 @@ export const FORBIDDEN = [
   /\b[a-z0-9]+[_-]?service[_-]?role\b/i,
 ];
 
-const TERM_PATTERNS = [
-  /(\.[a-z0-9_-]{2,63})(?![a-z0-9_-])/gi,
-  /([a-z0-9_][a-z0-9_-]+)/gi,
-  // Check overlapping dotted pairs without rescanning every suffix of long words.
-  /(?<![a-z0-9])(?=([a-z0-9]+\.[a-z0-9]+))/gi,
-];
 const SKIP_DIRS = new Set(['node_modules', '.git']);
 const EXACT_FAKE = new Set([
   'test-token',
@@ -66,33 +60,57 @@ export function findSecretHits(text, { terms, fingerprints } = {}) {
     for (const hash of fingerprints ?? []) exact.add(hash);
     for (const term of terms ?? []) exact.add(fingerprint(term));
   }
-  for (const [token] of disclosureText.matchAll(/[a-z0-9_.-]{2,}/gi)) {
-    const candidates = new Set();
-    for (const pattern of TERM_PATTERNS) {
-      for (const [, value] of token.matchAll(pattern)) candidates.add(value);
-    }
-    const spaced = token.replace(/(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])/g, ' ');
-    const words = spaced.split(/[-_.\s]+/).filter(Boolean);
-    for (let i = 0; i < words.length; i++) {
-      for (let n = 2; n <= 4 && i + n <= words.length; n++) {
-        const parts = words.slice(i, i + n);
-        for (const sep of ['-', '_', '.', '']) candidates.add(parts.join(sep));
-      }
-    }
+  const compounds = new Map();
+  // ponytail: bound unknown legacy spans to eight words, use plaintext for longer compounds.
+  let maxWords = 8;
+  for (const term of terms ?? []) {
+    const parts = term.split(/[-_./]+/);
+    if (parts.length < 2 || !parts[0]) continue;
+    compounds.set(term.replace(/[-_.]+/g, '-'), term);
+    maxWords = Math.max(maxWords, parts.length);
+  }
+  const candidates = new Set();
+  const legacy = new Set();
+  for (const [token] of disclosureText.matchAll(/[\p{L}\p{N}_./-]{2,}/gu)) {
+    for (const [part] of token.matchAll(/\.[a-z0-9_-]{2,63}(?![a-z0-9_-])/gi)) candidates.add(part);
+    for (const [part] of token.matchAll(/[a-z0-9_][a-z0-9_-]+/gi)) candidates.add(part);
+    const spaced = token.replace(/(?<=[\p{Ll}\p{N}])(?=\p{Lu})|(?<=\p{Lu})(?=\p{Lu}\p{Ll})/gu, ' ');
     for (const variant of new Set([token, spaced])) {
-      for (const [part] of variant.matchAll(/[a-z0-9]{3,}/gi)) candidates.add(part);
+      for (const [part] of variant.matchAll(/[\p{L}\p{N}]{3,}/gu)) candidates.add(part);
       for (const [part] of variant.matchAll(/(?<![a-z0-9])_[a-z0-9]+/gi)) candidates.add(part);
-      // ponytail: bounded pairs and triples, extend if longer compound terms are added.
-      for (const [, pair, tail] of variant.matchAll(/(?:^|[-_.\s])(?=([a-z0-9]+[-_][a-z0-9]+)([-_][a-z0-9]+)?)/gi)) {
-        candidates.add(pair);
-        if (tail) candidates.add(pair + tail);
+    }
+    const words = [...spaced.matchAll(/[\p{L}\p{N}]+/gu)];
+    for (let i = 0; i < words.length; i++) {
+      for (let j = i + 1; j < words.length && j < i + maxWords; j++) {
+        const span = spaced.slice(words[i].index, words[j].index + words[j][0].length);
+        const original = span.replaceAll(' ', '');
+        candidates.add(original);
+        const key = span.replace(/[-_. ]+/g, '-');
+        const compound = compounds.get(key.toLowerCase());
+        if (compound && compound !== original.toLowerCase()) candidates.add(compound);
+        candidates.add(key.replaceAll('-', ''));
+        if (fingerprints?.size) legacy.add(key);
       }
     }
-    for (const value of candidates) {
-      if (!restricted(value)) continue;
-      exact.delete(value.toLowerCase());
-      hits.push({ value, pattern: 'disclosure: restricted term' });
+  }
+  // ponytail: hashes hide separators; try one nonuniform join, use plaintext for arbitrary rewrites.
+  for (const key of legacy) {
+    const separators = ['-', '_', '.'];
+    for (const sep of separators) {
+      const uniform = key.replaceAll('-', sep);
+      candidates.add(uniform);
+      if (key.indexOf('-') === key.lastIndexOf('-')) continue;
+      for (const { index } of key.matchAll(/-/g)) {
+        for (const other of separators) {
+          if (other !== sep) candidates.add(uniform.slice(0, index) + other + uniform.slice(index + 1));
+        }
+      }
     }
+  }
+  for (const value of candidates) {
+    if (!restricted(value)) continue;
+    exact.delete(value.toLowerCase());
+    hits.push({ value, pattern: 'disclosure: restricted term' });
   }
   const lower = disclosureText.toLowerCase();
   for (const term of exact) {
@@ -191,16 +209,21 @@ export function scanPackFiles(root, options) {
 }
 
 export function scanBuffer(label, buffer, options) {
-  let bytes = Buffer.isBuffer(buffer) ? buffer : Buffer.from(buffer);
-  if (bytes.length >= 2 && bytes[0] === 0x1f && bytes[1] === 0x8b) {
-    try { bytes = gunzipSync(bytes); } catch { /* scan compressed bytes if gunzip fails */ }
+  const raw = Buffer.isBuffer(buffer) ? buffer : Buffer.from(buffer);
+  const buffers = [raw];
+  if (raw[0] === 0x1f && raw[1] === 0x8b) {
+    try { buffers.push(gunzipSync(raw)); } catch { /* still scan the original bytes */ }
   }
   const pathHits = findSecretHits(label, options);
   const safeLabel = pathHits.length ? '[redacted path]' : label;
-  const texts = [bytes.toString('latin1')];
-  const bom = bytes.length >= 2 && bytes.readUInt16BE(0);
-  if (bom === 0xfffe || bom === 0xfeff || bytes.includes(0)) {
-    texts.push(bytes.toString('utf16le'), new TextDecoder('utf-16be').decode(bytes));
+  const texts = [];
+  for (const bytes of buffers) {
+    texts.push(bytes.toString('latin1'));
+    if (!isAscii(bytes)) texts.push(bytes.toString('utf8'));
+    const bom = bytes.length >= 2 && bytes.readUInt16BE(0);
+    if (bom === 0xfffe || bom === 0xfeff || bytes.includes(0)) {
+      texts.push(bytes.toString('utf16le'), new TextDecoder('utf-16be').decode(bytes));
+    }
   }
   const hits = pathHits.concat(texts.flatMap((text) => findSecretHits(text, options)));
   return [...new Set(hits.map((hit) => `${safeLabel}: ${hit.pattern}`))];
@@ -215,7 +238,7 @@ export function report(hits, stream = process.stderr) {
   return 0;
 }
 
-const invoked = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+const invoked = process.argv[1] && process.argv[1] !== '-' && realpathSync(process.argv[1]) === realpathSync(new URL(import.meta.url));
 if (invoked) {
   try {
     const root = realpathSync(resolve(import.meta.dirname, '..'));
