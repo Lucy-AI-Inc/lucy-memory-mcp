@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { EventEmitter } from 'node:events';
@@ -21,6 +22,7 @@ import { main, modulePathFromUrl } from '../../src/mcp/stdio.mjs';
 
 const USER = Object.freeze({ kind: 'user' });
 const PACKAGE = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8'));
+const BIN = fileURLToPath(new URL('../../src/mcp/bin.mjs', import.meta.url));
 const PACKAGE_LOCK = JSON.parse(readFileSync(new URL('../../package-lock.json', import.meta.url), 'utf8'));
 const PATCHED_MCP_SDK_VERSION = '2.3.1';
 const MCP_2026_07_28 = '2026-07-28';
@@ -36,11 +38,10 @@ const proposeRequest = () => ({
   justification: 'User stated this.', idempotency_key: '123e4567-e89b-42d3-a456-426614174000',
 });
 function stdioBinTransport() {
-  const serverEntry = new URL('../../src/mcp/bin.mjs', import.meta.url);
   const mockTransport = new URL('./mock/space%20path/transport%20%23module.mjs', import.meta.url);
   return new StdioClientTransport({
     command: process.execPath,
-    args: [fileURLToPath(serverEntry)],
+    args: [BIN],
     cwd: fileURLToPath(new URL('../..', import.meta.url)),
     stderr: 'pipe',
     env: {
@@ -375,21 +376,25 @@ test('configuration loads only the frozen permissions and bounded timeout', () =
   }), (error) => error.code === 'CONFIGURATION_ERROR');
 });
 
+test('only standalone help and version flags print to stdout without server configuration', () => {
+  const run = (...args) => spawnSync(process.execPath, [BIN, ...args], { encoding: 'utf8', env: {} });
+  for (const flag of ['--help', '-h', '--version', '-v']) {
+    const { status, stdout, stderr } = run(flag);
+    assert.equal(status, 0, stderr);
+    assert.equal(stderr, '');
+    if (flag === '--version' || flag === '-v') assert.equal(stdout, `${PACKAGE.version}\n`);
+    else assert.match(stdout, /^Usage: lucy-memory-mcp install .*lucy-memory-mcp uninstall .*stdio/s);
+  }
+  for (const args of [['--unknown'], ['--help', 'extra'], ['install', '--version']]) {
+    const { status, stdout, stderr } = run(...args);
+    assert.equal(status, 1);
+    assert.equal(stdout, '');
+    assert.match(stderr, /^Usage:/);
+  }
+});
+
 test('generic MCP client completes handshake, tools/list, and all four calls through the real bin entry', async (t) => {
-  const serverEntry = new URL('../../src/mcp/bin.mjs', import.meta.url);
-  const mockTransport = new URL('./mock/space%20path/transport%20%23module.mjs', import.meta.url);
-  const transport = new StdioClientTransport({
-    command: process.execPath,
-    args: [fileURLToPath(serverEntry)],
-    cwd: fileURLToPath(new URL('../..', import.meta.url)),
-    stderr: 'pipe',
-    env: {
-      LUCY_MEMORY_TOKEN: 'test-token',
-      LUCY_MEMORY_PERMISSIONS: 'memory:read,memory:propose',
-      LUCY_MEMORY_TRANSPORT_MODULE: mockTransport.href,
-      LUCY_MEMORY_TIMEOUT_MS: '1000',
-    },
-  });
+  const transport = stdioBinTransport();
   const client = new Client({ name: 'am03-test-client', version: '1.0.0' });
   t.after(async () => client.close());
   await client.connect(transport);
