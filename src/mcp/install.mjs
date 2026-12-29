@@ -10,7 +10,7 @@ import { baseUrlMismatch, editJson, editToml, editYaml, invalidPermissions, mism
 import { McpLifecycleError } from './lifecycle.mjs';
 import { invalidRoot, secureStore } from './secure-store.mjs';
 
-const usage = 'Usage: lucy-memory-mcp install --client <claude|cursor|codex|hermes> [--base-url <https URL>]\n       lucy-memory-mcp uninstall --client <claude|cursor|codex|hermes>';
+export const usage = 'Usage: lucy-memory-mcp install --client <claude|cursor|codex|hermes> [--base-url <https URL>]\n       lucy-memory-mcp uninstall --client <claude|cursor|codex|hermes>';
 
 async function readToken(stdin, stderr) {
   const { isTTY, isRaw } = stdin;

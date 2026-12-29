@@ -13,19 +13,24 @@ import { MCP_SCHEMAS } from '../../src/mcp/schemas.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 
-test('documented client configs parse and expose only the lucy command plus two permissions', () => {
+test('client templates put the lucy command under the expected server keys with two permissions', () => {
   const files = [
-    'src/clients/generic.mcp.json',
-    'src/clients/claude-desktop.json',
-    'src/clients/claude.json',
-    'src/clients/cursor.json',
-    'src/clients/vscode.json',
-    'src/clients/openclaw.json',
+    ['generic.mcp.json', 'mcpServers'],
+    ['claude-desktop.json', 'mcpServers'],
+    ['claude.json', 'mcpServers'],
+    ['cursor.json', 'mcpServers'],
+    ['vscode.json', 'servers'],
+    ['openclaw.json', 'mcp', 'servers'],
   ];
-  for (const rel of files) {
-    const parsed = JSON.parse(readFileSync(resolve(root, rel), 'utf8'));
+  for (const [file, ...keys] of files) {
+    const parsed = JSON.parse(readFileSync(resolve(root, 'src/clients', file), 'utf8'));
+    let servers = parsed;
+    for (const key of keys) {
+      assert.deepEqual(Object.keys(servers), [key], file);
+      servers = servers[key];
+    }
+    assert.equal(servers.lucy.command, 'lucy-memory-mcp', file);
     const blob = JSON.stringify(parsed);
-    assert.match(blob, /lucy-memory-mcp/);
     assert.match(blob, /memory:read/);
     assert.match(blob, /memory:propose/);
     assert.doesNotMatch(blob, /memory:resolve|memory:approve|memory:write/);

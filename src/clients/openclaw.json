@@ -1,6 +1,6 @@
 {
-  "openclaw": {
-    "mcp": {
+  "mcp": {
+    "servers": {
       "lucy": {
         "command": "lucy-memory-mcp",
         "env": {
