@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -84,35 +85,42 @@ test('constructed samples match scanner signatures while ordinary text does not'
   assert.equal(findSecretHits('test-token').length, 0);
 });
 
-const restrictedTerm = String.fromCharCode(118, 101, 114, 99, 101, 108);
-const ticketPrefix = String.fromCharCode(76, 117, 67);
+const restrictedTerm = 'synthetic_internal_term';
+const fingerprint = (term) => createHash('sha256').update(term).digest('hex').slice(0, 16);
+const synthetic = {
+  terms: new Set([restrictedTerm, '.syntheticdot', 'synthetic.ext', '_synthetic'].map(fingerprint)),
+  ticketPrefixes: new Set([fingerprint('syn')]),
+};
 
 test('disclosure scan matches exact terms and bounded ticket IDs case-insensitively', () => {
-  const dotted = String.fromCharCode(46, 110, 101, 120, 116);
-  for (const text of [restrictedTerm, `(${restrictedTerm.toUpperCase()})`, `${dotted}/file`,
-    `${ticketPrefix}-123`, `see ${ticketPrefix}-12345!`]) {
-    assert.equal(findSecretHits(text).length, 1);
+  for (const text of [restrictedTerm, 'environment.SYNTHETIC_INTERNAL_TERM', `(${restrictedTerm}.)`,
+    `${restrictedTerm}.test`, '.syntheticdot/file', 'file.syntheticdot/', 'lib.synthetic.ext', '_synthetic:',
+    'SYN-123', 'see SYN-12345!', 'sYn-456']) {
+    assert.equal(findSecretHits(text, synthetic).length, 1, text);
   }
-  for (const text of ['ordinary text and package metadata', `other-${restrictedTerm}`, `${restrictedTerm}.test`,
-    `${ticketPrefix}-12`, `${ticketPrefix}-123456`, 'DOC-123', `sha512-aa${restrictedTerm}BB==`]) {
-    assert.deepEqual(findSecretHits(text), []);
+  for (const text of ['ordinary text and package metadata', `other-${restrictedTerm}`, '.syntheticdot-extra',
+    'syntheticdot', 'SYN-12', 'SYN-123456', 'DOC-123', `sha512-aa${restrictedTerm}BB==`]) {
+    assert.deepEqual(findSecretHits(text, synthetic), [], text);
   }
 });
 
-test('pack scan checks included paths and contents even outside the tree scan', (t) => {
+test('pack scan skips lifecycle scripts and checks included paths and contents outside the tree scan', (t) => {
   const root = mkdtempSync(join(tmpdir(), 'lucy-scan-pack-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
-  writeFileSync(join(root, 'package.json'), JSON.stringify({ name: 'scan-test', version: '1.0.0', files: ['dist'] }));
+  writeFileSync(join(root, 'package.json'), JSON.stringify({
+    name: 'scan-test', version: '1.0.0', files: ['dist'], scripts: { prepack: 'node -e "process.exit(1)"' },
+  }));
   writeFileSync(join(root, 'excluded.txt'), restrictedTerm);
   const dist = join(root, 'dist');
   mkdirSync(dist);
   writeFileSync(join(dist, 'notes.txt'), 'public notes');
-  assert.deepEqual(scanPackFiles(root), []);
+  assert.deepEqual(scanTree(root, synthetic), ['excluded.txt: disclosure: restricted term']);
+  assert.deepEqual(scanPackFiles(root, synthetic), []);
 
-  writeFileSync(join(dist, restrictedTerm), 'public notes');
-  writeFileSync(join(dist, 'notes.txt'), `${ticketPrefix}-123`);
+  writeFileSync(join(dist, `${restrictedTerm}.txt`), 'public notes');
+  writeFileSync(join(dist, 'notes.txt'), 'SYN-123');
   writeFileSync(join(dist, 'key.txt'), sampleCloudAccessKey());
-  const hits = scanPackFiles(root);
+  const hits = scanPackFiles(root, synthetic);
   assert.equal(hits.length, 3);
   assert.ok(hits.some((hit) => hit.includes('notes.txt')));
   assert.ok(hits.some((hit) => hit.includes('key.txt')));

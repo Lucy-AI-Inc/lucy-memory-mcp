@@ -2,6 +2,7 @@ import { isIP } from 'node:net';
 import { HOSTED_MCP_SUPPORTED_SCOPES } from './resource-server.mjs';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const NON_PROD_ENVIRONMENTS = new Set(['preview', 'staging', 'development', 'test']);
 
 export class HostedMcpConfigurationError extends Error {
   constructor() {
@@ -11,6 +12,12 @@ export class HostedMcpConfigurationError extends Error {
 }
 
 const invalid = () => { throw new HostedMcpConfigurationError(); };
+
+function environmentName(value) {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'string' || !/\S/.test(value) || /\p{Cc}/u.test(value)) invalid();
+  return value.trim().toLowerCase();
+}
 
 function loopback(hostname) {
   if (hostname === 'localhost') return true;
@@ -70,14 +77,18 @@ function parseStaticScopes(value) {
 export function loadHostedMcpConfig(environment = process.env) {
   const enabled = environment.HOSTED_MCP_ENABLED === 'true';
   const authMode = environment.HOSTED_MCP_AUTH_MODE ?? 'oauth';
-  const hostedEnvironment = typeof environment.HOSTED_MCP_ENVIRONMENT === 'string'
-    ? environment.HOSTED_MCP_ENVIRONMENT.trim() : undefined;
   const allowInsecureLoopback = environment.HOSTED_MCP_ALLOW_INSECURE_LOOPBACK === 'true';
   if (!['oauth', 'staging-static-bearer'].includes(authMode)
     || (environment.HOSTED_MCP_ALLOW_INSECURE_LOOPBACK !== undefined
-      && !['true', 'false'].includes(environment.HOSTED_MCP_ALLOW_INSECURE_LOOPBACK))
-    || (allowInsecureLoopback && (hostedEnvironment === 'production'
-      || environment.NODE_ENV === 'production'))) invalid();
+      && !['true', 'false'].includes(environment.HOSTED_MCP_ALLOW_INSECURE_LOOPBACK))) invalid();
+
+  if (allowInsecureLoopback || authMode === 'staging-static-bearer') {
+    const deploymentEnv = environmentName(environment.HOSTED_MCP_ENVIRONMENT);
+    const nodeEnv = environmentName(environment.NODE_ENV);
+    if (nodeEnv === 'production') invalid();
+    if (authMode === 'staging-static-bearer' && deploymentEnv === undefined) invalid();
+    if (deploymentEnv !== undefined && !NON_PROD_ENVIRONMENTS.has(deploymentEnv)) invalid();
+  }
 
   const canonicalUrl = absoluteUrl(environment.HOSTED_MCP_CANONICAL_URL, { allowInsecureLoopback });
   const canonical = new URL(canonicalUrl);
@@ -124,8 +135,7 @@ export function loadHostedMcpConfig(environment = process.env) {
     'HOSTED_MCP_OAUTH_INTROSPECTION_URL',
     'HOSTED_MCP_OAUTH_INTROSPECTION_AUTHORIZATION',
   ];
-  if (!hostedEnvironment || hostedEnvironment === 'production'
-    || oauthNames.some((name) => environment[name] !== undefined)
+  if (oauthNames.some((name) => environment[name] !== undefined)
     || canonical.hostname === 'mcp.trylucy.ai') invalid();
   const subject = environment.HOSTED_MCP_STAGING_STATIC_SUBJECT;
   const workspaceId = environment.HOSTED_MCP_STAGING_STATIC_WORKSPACE_ID;

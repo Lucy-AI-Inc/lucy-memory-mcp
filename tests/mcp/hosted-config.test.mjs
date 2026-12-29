@@ -58,8 +58,13 @@ test('loopback HTTP requires explicit non-production opt-in', () => {
   const config = loadHostedMcpConfig(local);
   assert.equal(config.allowInsecureLoopback, true);
   assert.equal(config.oauthIssuer, 'http://127.0.0.1:3192');
-  assert.throws(() => loadHostedMcpConfig({ ...local, HOSTED_MCP_ENVIRONMENT: 'production' }));
-  assert.throws(() => loadHostedMcpConfig({ ...local, NODE_ENV: 'production' }));
+  assert.equal(loadHostedMcpConfig({ ...local, HOSTED_MCP_ENVIRONMENT: undefined }).allowInsecureLoopback, true);
+  for (const value of ['production', ' ProDuction ', 'unknown', '', 'test\n', 1]) {
+    assert.throws(() => loadHostedMcpConfig({ ...local, HOSTED_MCP_ENVIRONMENT: value }));
+  }
+  for (const value of ['production', ' PRODUCTION ', 'production\0']) {
+    assert.throws(() => loadHostedMcpConfig({ ...local, NODE_ENV: value }));
+  }
   assert.throws(() => loadHostedMcpConfig({ ...local, HOSTED_MCP_PRODUCT_BASE_URL: 'http://192.0.2.1:3190' }));
 });
 
@@ -77,9 +82,14 @@ test('static bearer requires a non-production environment, noncanonical host, an
     HOSTED_MCP_STAGING_STATIC_SCOPES: 'memory:read',
     HOSTED_MCP_ENVIRONMENT: 'preview',
   };
-  assert.equal(loadHostedMcpConfig(base).authMode, 'staging-static-bearer');
-  for (const value of ['production', undefined, '', '   ', 1]) {
+  for (const value of ['preview', ' Staging ', 'development', 'test']) {
+    assert.equal(loadHostedMcpConfig({ ...base, HOSTED_MCP_ENVIRONMENT: value }).authMode, 'staging-static-bearer');
+  }
+  for (const value of ['production', 'PRODUCTION', 'unknown', 'preview\r', undefined, '', '   ', 1]) {
     assert.throws(() => loadHostedMcpConfig({ ...base, HOSTED_MCP_ENVIRONMENT: value }));
+  }
+  for (const value of ['production', ' ProDuction ']) {
+    assert.throws(() => loadHostedMcpConfig({ ...base, NODE_ENV: value }));
   }
   assert.throws(() => loadHostedMcpConfig({ ...base, HOSTED_MCP_CANONICAL_URL: 'https://mcp.trylucy.ai/mcp' }));
   assert.throws(() => loadHostedMcpConfig({ ...base, HOSTED_MCP_OAUTH_ISSUER: 'https://issuer.example.test/' }));

@@ -33,6 +33,12 @@ const TERMS = new Set([
   '91324c45374f5237', '63a92249b5d0ad66',
 ]);
 const TICKET_PREFIX = new Set(['ec3c161597b11999']);
+const TERM_PATTERNS = [
+  /(\.[a-z0-9_-]{2,63})(?![a-z0-9_-])/gi,
+  /([a-z0-9_][a-z0-9_-]{1,63})/gi,
+  // Check overlapping dotted pairs without rescanning every suffix of long words.
+  /(?<![a-z0-9])(?=([a-z0-9]+\.[a-z0-9]+))/gi,
+];
 const SKIP_DIRS = new Set(['node_modules', '.git', 'coverage', 'dist']);
 const EXACT_FAKE = new Set([
   'test-token',
@@ -52,7 +58,7 @@ function fingerprint(token) {
   return createHash('sha256').update(token.toLowerCase()).digest('hex').slice(0, 16);
 }
 
-export function findSecretHits(text) {
+export function findSecretHits(text, { terms = TERMS, ticketPrefixes = TICKET_PREFIX } = {}) {
   if (typeof text !== 'string' || text.length === 0) return [];
   const hits = [];
   for (const re of FORBIDDEN) {
@@ -61,11 +67,13 @@ export function findSecretHits(text) {
     if (EXACT_FAKE.has(match[0])) continue;
     hits.push({ value: match[0], pattern: String(re) });
   }
-  for (const [, token] of text.matchAll(/(?:^|[^a-z0-9_.-])(\.[a-z0-9_-]+|[a-z0-9_][a-z0-9_.-]{1,63})/gi)) {
-    if (TERMS.has(fingerprint(token))) hits.push({ value: token, pattern: 'disclosure: restricted term' });
+  for (const pattern of TERM_PATTERNS) {
+    for (const [, token] of text.matchAll(pattern)) {
+      if (terms.has(fingerprint(token))) hits.push({ value: token, pattern: 'disclosure: restricted term' });
+    }
   }
   for (const [ticket, prefix] of text.matchAll(/\b([a-z]{2,5})-(\d{3,5})\b/gi)) {
-    if (TICKET_PREFIX.has(fingerprint(prefix))) hits.push({ value: ticket, pattern: 'disclosure: ticket ID' });
+    if (ticketPrefixes.has(fingerprint(prefix))) hits.push({ value: ticket, pattern: 'disclosure: ticket ID' });
   }
   return hits;
 }
@@ -80,18 +88,18 @@ function walk(dir, out = []) {
   return out;
 }
 
-export function scanTree(root) {
+export function scanTree(root, options) {
   const hits = [];
   for (const path of walk(root)) {
     const label = relative(root, path).replaceAll('\\', '/');
-    hits.push(...scanBuffer(label, readFileSync(path)));
+    hits.push(...scanBuffer(label, readFileSync(path), options));
   }
   return hits;
 }
 
-export function scanPackFiles(root) {
+export function scanPackFiles(root, options) {
   const windows = process.platform === 'win32';
-  const output = execFileSync(windows ? 'npm.cmd' : 'npm', ['pack', '--dry-run', '--json'], {
+  const output = execFileSync(windows ? 'npm.cmd' : 'npm', ['pack', '--dry-run', '--json', '--ignore-scripts'], {
     cwd: root, encoding: 'utf8', shell: windows,
   });
   const parsed = JSON.parse(output);
@@ -101,22 +109,22 @@ export function scanPackFiles(root) {
   for (const { files } of packages) {
     if (!Array.isArray(files) || !files.length) throw new Error('npm pack returned no files.');
     for (const { path } of files) {
-      hits.push(...scanBuffer(path, readFileSync(join(root, path))));
+      hits.push(...scanBuffer(path, readFileSync(join(root, path)), options));
     }
   }
   return hits;
 }
 
-export function scanBuffer(label, buffer) {
+export function scanBuffer(label, buffer, options) {
   let bytes = Buffer.isBuffer(buffer) ? buffer : Buffer.from(buffer);
   if (bytes.length >= 2 && bytes[0] === 0x1f && bytes[1] === 0x8b) {
     try { bytes = gunzipSync(bytes); } catch { /* scan compressed bytes if gunzip fails */ }
   }
-  const pathHits = findSecretHits(label);
+  const pathHits = findSecretHits(label, options);
   const safeLabel = pathHits.length ? '[redacted path]' : label;
   return [
     ...pathHits.map((hit) => `${safeLabel}: ${hit.pattern}`),
-    ...findSecretHits(bytes.toString('latin1')).map((hit) => `${safeLabel}: ${hit.pattern}`),
+    ...findSecretHits(bytes.toString('latin1'), options).map((hit) => `${safeLabel}: ${hit.pattern}`),
   ];
 }
 
