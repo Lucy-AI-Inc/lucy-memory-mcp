@@ -2,7 +2,7 @@
 
 Lucy Memory MCP connects MCP-compatible agents to the Lucy API. Agents can recall approved preferences, identity facts, project decisions, and operating rules across sessions and tools.
 
-New in v0.2.3: `memory_list_recent`, pending conflict notices, proposal conflict details, and the read-only `reconcile` prompt.
+New in v0.2.5: corrected Claude Code (`mcpServers`) and OpenClaw (`mcp.servers`) templates, CLI `--help`/`-h` and `--version`/`-v`, generalized hosted configuration, a generic `metrics` envelope for operability records, and stronger secret scanning that inspects the npm tarball.
 
 ## Audit a full memory scope with `/reconcile`
 
@@ -43,6 +43,8 @@ Call `memory_list_recent` with `{}` for up to 10 recent file and memory previews
 ```
 
 Inspect `query_expansion` to see how Lucy matched the query. Pass each `next_cursor` back as `cursor` until absent, keeping the query, scope, filters and flags unchanged. Surface structured `notices` on every page, including pending conflicts.
+
+The built-in HTTP transport advertises conflict support on canonical recall, proposal submission, and proposal status requests.
 
 When `memory_propose` or `memory_proposal_status` returns `has_conflict: true`, show the user `conflict_summary` and the references in `conflict.candidates`. Ask them to resolve it in Lucy. Never silently overwrite or forget a conflicting memory.
 
@@ -85,7 +87,16 @@ npm ci
 npm run test:mcp
 ```
 
-For [one-step stdio setup](docs/clients.md#one-step-install), run `node src/mcp/bin.mjs install --client claude`. Use `claude` for Claude Code, `cursor` for Cursor, `codex` for Codex (`CODEX_HOME` defaults to `~/.codex`), or `hermes` for Hermes (`HERMES_HOME` defaults to `~/.hermes`).
+Run `lucy-memory-mcp` with no arguments to start the MCP server over stdio. From a source checkout, use `node src/mcp/bin.mjs` in place of `lucy-memory-mcp`.
+
+| Command | Result |
+|---|---|
+| `lucy-memory-mcp --help` or `-h` | Print usage and exit. |
+| `lucy-memory-mcp --version` or `-v` | Print the package version and exit. |
+| `lucy-memory-mcp install --client claude` | Register Lucy, store the key securely, and check recall. Optionally add `--base-url <https URL>`. |
+| `lucy-memory-mcp uninstall --client claude` | Remove the managed entry and stored key. |
+
+Use help and version flags on their own, not with `install` or `uninstall`. For [one-step stdio setup](docs/clients.md#one-step-install), use `claude` for Claude Code, `cursor` for Cursor, `codex` for Codex (`CODEX_HOME` defaults to `~/.codex`), or `hermes` for Hermes (`HERMES_HOME` defaults to `~/.hermes`).
 
 For manual stdio setup, configure your MCP host to launch this command from a source checkout:
 
@@ -207,6 +218,7 @@ Read the [security model and reporting guidance](docs/security.md) before connec
 | Security and privacy | [Security model](docs/security.md) |
 | Common failures | [Troubleshooting](docs/troubleshooting.md) |
 | Local setup and verification | [Development guide](docs/development.md) |
+| Release history | [Changelog](CHANGELOG.md) |
 
 The machine-readable contract is in [contracts/agent-memory-api.contract.json](contracts/agent-memory-api.contract.json), with public schemas under [schemas/](schemas/).
 

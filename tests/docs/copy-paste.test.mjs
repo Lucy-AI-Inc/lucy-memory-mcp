@@ -50,12 +50,15 @@ test('Codex MCP config uses stdio and forwards the token without storing it', ()
 
 test('client docs link the supported host templates without embedding credentials', () => {
   const docs = readFileSync(resolve(root, 'docs/clients.md'), 'utf8');
+  assert.match(docs, /lucy-memory-mcp --help.*`-h`/);
+  assert.match(docs, /lucy-memory-mcp --version.*`-v`/);
   assert.match(docs, /claude-desktop\.json/);
+  assert.match(docs, /claude\.json.*`mcpServers`/);
   assert.match(docs, /codex\.toml/);
   assert.match(docs, /cursor\.json/);
   assert.match(docs, /vscode\.json/);
   assert.match(docs, /GitHub Copilot/);
-  assert.match(docs, /openclaw\.json/);
+  assert.match(docs, /openclaw\.json.*`mcp\.servers`/);
   assert.match(docs, /Hermes/);
   assert.match(docs, /Generic instruction-only host/);
   assert.match(docs, /MCP connected/);

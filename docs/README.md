@@ -26,6 +26,7 @@ Lucy Memory MCP connects MCP-compatible applications to the Lucy API. Start with
 ## Verify and secure your setup
 
 - [Local setup and verification](development.md)
+- [Changelog](../CHANGELOG.md)
 - [Security model](security.md)
 - [Security reporting policy](../SECURITY.md)
 

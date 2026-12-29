@@ -15,6 +15,15 @@ You need a trusted checkout, Node.js `>=20 <25`, and a Lucy credential for the p
 
 Keep `LUCY_MEMORY_TOKEN` in the host's secret store or protected process environment. Do not commit it to a client configuration file.
 
+## CLI commands
+
+With no arguments, `lucy-memory-mcp` starts the MCP server over stdio. To inspect the CLI without starting the server or configuring credentials, run either flag on its own:
+
+- `lucy-memory-mcp --help` (or `-h`) prints usage and exits.
+- `lucy-memory-mcp --version` (or `-v`) prints the package version and exits.
+
+From a source checkout, replace `lucy-memory-mcp` with `node src/mcp/bin.mjs` in any command.
+
 ## One-step install
 
 Quit the client, then run `lucy-memory-mcp install --client claude`. Use `claude` for Claude Code, `cursor` for Cursor, `codex` for Codex, or `hermes` for Hermes. Codex uses `~/.codex/config.toml` unless `CODEX_HOME` specifies an absolute config directory. Hermes uses `~/.hermes/config.yaml` unless `HERMES_HOME` specifies an absolute config directory.
@@ -23,7 +32,7 @@ Enter your API key at the hidden prompt or pipe it from a secret manager on stdi
 
 The installer registers `lucy` in your user config and checks recall without printing memories. To override `https://www.trylucy.ai`, add `--base-url https://your-api.example`. If recall fails, the registration stays in place. Rerun install with the same URL to retry with a new key. To change the URL, uninstall first. Restart the client after installation.
 
-Run `lucy-memory-mcp uninstall --client claude` with the same client name to remove its entry and stored key. From a source checkout, replace `lucy-memory-mcp` with `node src/mcp/bin.mjs` in either command.
+Run `lucy-memory-mcp uninstall --client claude` with the same client name to remove its entry and stored key.
 
 ## Source-checkout command
 
@@ -62,11 +71,11 @@ Checked-in examples are available for:
 
 - [Generic MCP](../src/clients/generic.mcp.json)
 - [Claude Desktop](../src/clients/claude-desktop.json)
-- [Claude Code](../src/clients/claude.json)
+- [Claude Code](../src/clients/claude.json): put `lucy` under the top-level `mcpServers` object.
 - [Codex](../src/clients/codex.toml)
 - [Cursor](../src/clients/cursor.json)
 - [VS Code](../src/clients/vscode.json)
-- [OpenClaw](../src/clients/openclaw.json)
+- [OpenClaw](../src/clients/openclaw.json): put `lucy` under `mcp.servers` (`servers` inside the top-level `mcp` object).
 
 Merge the Lucy entry into the host's existing configuration. Preserve unrelated servers and settings. Host configuration formats and paths can change between releases, so consult the host's current documentation when an example no longer matches.
 
