@@ -68,27 +68,27 @@ export function findSecretHits(text, { terms = TERMS, ticketPrefixes = TICKET_PR
     hits.push({ value: match[0], pattern: String(re) });
   }
   const disclosureText = text.replace(/\b(?:sha512-[a-z0-9+/]{86}==|sha256-[a-z0-9+/]{43}=)/gi, ' ');
-  for (const pattern of TERM_PATTERNS) {
-    for (const [, token] of disclosureText.matchAll(pattern)) {
-      const candidates = new Set([token]);
-      // TERM_PATTERNS already visits both sides of dots as separate identifiers.
-      if (!token.includes('.')) {
-        for (const part of token.split(/[-_.\s]+/)) {
-          if (part.length < 3) continue;
-          candidates.add(part);
-          for (const word of part.split(/(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])/)) {
-            if (word.length >= 3) candidates.add(word);
-          }
-        }
-        // ponytail: bounded pairs and triples, extend if longer compound terms are added.
-        for (const [, pair, tail] of token.matchAll(/(?:^|[-_])(?=([a-z0-9]+[-_][a-z0-9]+)([-_][a-z0-9]+)?)/gi)) {
-          candidates.add(pair);
-          if (tail) candidates.add(pair + tail);
-        }
+  for (const [token] of disclosureText.matchAll(/[a-z0-9_.-]{2,}/gi)) {
+    const candidates = new Set();
+    for (const pattern of TERM_PATTERNS) {
+      for (const [, value] of token.matchAll(pattern)) candidates.add(value);
+    }
+    const spaced = token.replace(/(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])/g, ' ');
+    const words = spaced.split(/[-_.\s]+/).filter(Boolean);
+    for (let i = 1; i < words.length; i++) {
+      for (const sep of ['-', '_', '.', '']) candidates.add(words[i - 1] + sep + words[i]);
+    }
+    for (const variant of new Set([token, spaced])) {
+      for (const [part] of variant.matchAll(/[a-z0-9]{3,}/gi)) candidates.add(part);
+      for (const [part] of variant.matchAll(/(?<![a-z0-9])_[a-z0-9]+/gi)) candidates.add(part);
+      // ponytail: bounded pairs and triples, extend if longer compound terms are added.
+      for (const [, pair, tail] of variant.matchAll(/(?:^|[-_.\s])(?=([a-z0-9]+[-_][a-z0-9]+)([-_][a-z0-9]+)?)/gi)) {
+        candidates.add(pair);
+        if (tail) candidates.add(pair + tail);
       }
-      for (const value of candidates) {
-        if (terms.has(fingerprint(value))) hits.push({ value, pattern: 'disclosure: restricted term' });
-      }
+    }
+    for (const value of candidates) {
+      if (terms.has(fingerprint(value))) hits.push({ value, pattern: 'disclosure: restricted term' });
     }
   }
   for (const pattern of [
@@ -160,10 +160,13 @@ export function scanBuffer(label, buffer, options) {
   }
   const pathHits = findSecretHits(label, options);
   const safeLabel = pathHits.length ? '[redacted path]' : label;
-  return [
-    ...pathHits.map((hit) => `${safeLabel}: ${hit.pattern}`),
-    ...findSecretHits(bytes.toString('latin1'), options).map((hit) => `${safeLabel}: ${hit.pattern}`),
-  ];
+  const texts = [bytes.toString('latin1')];
+  const bom = bytes.length >= 2 && bytes.readUInt16BE(0);
+  if (bom === 0xfffe || bom === 0xfeff || bytes.includes(0)) {
+    texts.push(bytes.toString('utf16le'), new TextDecoder('utf-16be').decode(bytes));
+  }
+  const hits = pathHits.concat(texts.flatMap((text) => findSecretHits(text, options)));
+  return [...new Set(hits.map((hit) => `${safeLabel}: ${hit.pattern}`))];
 }
 
 export function report(hits, stream = process.stderr) {
@@ -177,6 +180,11 @@ export function report(hits, stream = process.stderr) {
 
 const invoked = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (invoked) {
-  const root = resolve(import.meta.dirname, '..');
-  process.exitCode = report([...scanTree(root), ...scanPackFiles(root)]);
+  try {
+    const root = resolve(import.meta.dirname, '..');
+    process.exitCode = report([...scanTree(root), ...scanPackFiles(root)]);
+  } catch {
+    process.stderr.write('secret-scan FAIL\nscanner error\n');
+    process.exit(1);
+  }
 }

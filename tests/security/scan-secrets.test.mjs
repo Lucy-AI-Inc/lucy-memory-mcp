@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import childProcess from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { copyFileSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -19,6 +19,18 @@ import {
   samplePaymentLiveKey,
   sampleServiceRoleKeys,
 } from '../safety/secret-samples.mjs';
+
+test('CLI scanner errors exit without exposing filesystem paths or a stack trace', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'lucy-scan-cli-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  mkdirSync(join(root, 'scripts'));
+  const cli = join(root, 'scripts', 'scan-secrets.mjs');
+  copyFileSync(new URL('../../scripts/scan-secrets.mjs', import.meta.url), cli);
+  const result = childProcess.spawnSync(process.execPath, [cli], { encoding: 'utf8', env: { PATH: '' } });
+  assert.equal(result.status, 1);
+  assert.equal(result.stdout, '');
+  assert.equal(result.stderr, 'secret-scan FAIL\nscanner error\n');
+});
 
 test('repository scanner fails on real-looking secrets even under tests/ and fixtures/', () => {
   const root = mkdtempSync(join(tmpdir(), 'lucy-scan-root-'));
@@ -121,6 +133,27 @@ test('disclosure scan checks identifier segments but skips base64 integrity stri
     `sha256-mySyntheticTerm${'A'.repeat(28)}=`]) {
     assert.deepEqual(findSecretHits(text, options), [], text);
   }
+});
+
+test('mixed identifier boundaries detect restricted compounds in contents and redact paths', () => {
+  for (const [term, text] of [
+    ['_syn', '_syn-extra'], ['_syn', '_syn_extra'], ['_syn', 'prefix-_syn.extra'], ['_synterm', '_synTerm-more'],
+    ['synthetic-term', 'mySynthetic_termKey'], ['synthetic_term', 'other-syntheticTermKey'],
+    ['synthetic.ext', 'mySynthetic.extKey'], ['syntheticterm', 'synthetic-termKey'],
+    [restrictedTerm, `${restrictedTerm}Key`],
+  ]) {
+    const options = { terms: new Set([fingerprint(term)]) };
+    assert.deepEqual(scanBuffer('notes', Buffer.from(text), options), ['notes: disclosure: restricted term'], text);
+    assert.deepEqual(scanBuffer(`lib/${text}.js`, Buffer.alloc(0), options), ['[redacted path]: disclosure: restricted term'], text);
+  }
+});
+
+test('scanBuffer detects UTF-16 restricted terms and deduplicates reports across encodings', () => {
+  const expected = ['notes: disclosure: restricted term'];
+  const le = Buffer.from(restrictedTerm, 'utf16le');
+  assert.deepEqual(scanBuffer('notes', le, synthetic), expected);
+  assert.deepEqual(scanBuffer('notes', Buffer.from(`\ufeff${restrictedTerm}`, 'utf16le').swap16(), synthetic), expected);
+  assert.deepEqual(scanBuffer('notes', Buffer.concat([Buffer.from(`${restrictedTerm}\n`), le]), synthetic), expected);
 });
 
 test('pack scan skips lifecycle scripts and checks included paths and contents outside the tree scan', (t) => {
