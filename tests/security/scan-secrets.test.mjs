@@ -231,6 +231,15 @@ test('mixed identifier boundaries detect restricted compounds in contents and re
   assert.deepEqual(findSecretHits('azinnia-form.example zinnia-form.examples', options), []);
 });
 
+test('tree scan skips the worktree .git file but scans nested .git files', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'scan-worktree-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  mkdirSync(join(root, 'nested'));
+  writeFileSync(join(root, '.git'), `gitdir: /${restrictedTerm}`);
+  writeFileSync(join(root, 'nested', '.git'), restrictedTerm);
+  assert.deepEqual(scanTree(root, synthetic), ['nested/.git: disclosure: restricted term']);
+});
+
 test('tree scan skips only root build outputs and checks symlink names and targets without following links', (t) => {
   const root = mkdtempSync(join(tmpdir(), 'lucy-scan-tree-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));

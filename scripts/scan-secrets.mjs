@@ -142,6 +142,7 @@ export function findSecretHits(text, { terms, fingerprints } = {}) {
 
 function walk(dir, out = [], isRoot = true) {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    if (isRoot && entry.name === '.git') continue;
     const path = join(dir, entry.name);
     if (entry.isDirectory()) {
       if (SKIP_DIRS.has(entry.name) || (isRoot && ['coverage', 'dist'].includes(entry.name))) continue;
