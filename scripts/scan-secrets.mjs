@@ -70,15 +70,34 @@ export function findSecretHits(text, { terms = TERMS, ticketPrefixes = TICKET_PR
   const disclosureText = text.replace(/\b(?:sha512-[a-z0-9+/]{86}==|sha256-[a-z0-9+/]{43}=)/gi, ' ');
   for (const pattern of TERM_PATTERNS) {
     for (const [, token] of disclosureText.matchAll(pattern)) {
-      if (terms.has(fingerprint(token))) hits.push({ value: token, pattern: 'disclosure: restricted term' });
-      if (token.includes('.') || !/[-_]/.test(token)) continue;
-      for (const part of token.split(/[-_]/)) {
-        if (part.length >= 3 && terms.has(fingerprint(part))) hits.push({ value: part, pattern: 'disclosure: restricted term' });
+      const candidates = new Set([token]);
+      // TERM_PATTERNS already visits both sides of dots as separate identifiers.
+      if (!token.includes('.')) {
+        for (const part of token.split(/[-_.\s]+/)) {
+          if (part.length < 3) continue;
+          candidates.add(part);
+          for (const word of part.split(/(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])/)) {
+            if (word.length >= 3) candidates.add(word);
+          }
+        }
+        // ponytail: bounded pairs and triples, extend if longer compound terms are added.
+        for (const [, pair, tail] of token.matchAll(/(?:^|[-_])(?=([a-z0-9]+[-_][a-z0-9]+)([-_][a-z0-9]+)?)/gi)) {
+          candidates.add(pair);
+          if (tail) candidates.add(pair + tail);
+        }
+      }
+      for (const value of candidates) {
+        if (terms.has(fingerprint(value))) hits.push({ value, pattern: 'disclosure: restricted term' });
       }
     }
   }
-  for (const [ticket, prefix] of disclosureText.matchAll(/\b([a-z]{2,5})-(?:[a-z]{2,6}-)?(\d{3,5})\b/gi)) {
-    if (ticketPrefixes.has(fingerprint(prefix))) hits.push({ value: ticket, pattern: 'disclosure: ticket ID' });
+  for (const pattern of [
+    /(?<![a-z0-9])([a-z]{2,5})-\d{3,5}(?![a-z0-9])/gi,
+    /(?<![a-z0-9])([a-z]{2,5})-[a-z]{2,6}-\d{3,5}(?![a-z0-9])/gi,
+  ]) {
+    for (const [ticket, prefix] of disclosureText.matchAll(pattern)) {
+      if (ticketPrefixes.has(fingerprint(prefix))) hits.push({ value: ticket, pattern: 'disclosure: ticket ID' });
+    }
   }
   return hits;
 }
@@ -104,24 +123,33 @@ export function scanTree(root, options) {
 
 export function scanPackFiles(root, options) {
   const windows = process.platform === 'win32';
-  let output;
+  const failure = new Error('npm pack scan failed.');
+  let output, packages, rootPkg;
   try {
     output = execFileSync(windows ? 'npm.cmd' : 'npm', ['pack', '--dry-run', '--json', '--ignore-scripts'], {
       cwd: root, encoding: 'utf8', shell: windows, stdio: ['ignore', 'pipe', 'pipe'],
     });
   } catch (error) {
     // execFileSync includes npm stderr in the thrown error even when piped.
-    throw new Error(`npm pack failed (${error.status ?? error.signal ?? error.code}).`);
+    if (Number.isInteger(error?.status)) throw new Error(`npm pack failed (${error.status}).`);
+    throw failure;
   }
-  const parsed = JSON.parse(output);
-  const packages = Array.isArray(parsed) ? parsed : [parsed];
+  try {
+    const parsed = JSON.parse(output);
+    packages = Array.isArray(parsed) ? parsed : [parsed];
+    rootPkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
+  } catch { throw failure; }
   if (packages.length !== 1) throw new Error('Expected exactly one package from npm pack.');
+  if (!rootPkg?.name || !rootPkg.version ||
+      packages[0]?.name !== rootPkg.name || packages[0].version !== rootPkg.version) throw failure;
   const { files } = packages[0];
   if (!Array.isArray(files) || !files.length) throw new Error('npm pack returned no files.');
   const hits = [];
-  for (const { path } of files) {
-    hits.push(...scanBuffer(path, readFileSync(join(root, path)), options));
-  }
+  try {
+    for (const { path } of files) {
+      hits.push(...scanBuffer(path, readFileSync(join(root, path)), options));
+    }
+  } catch { throw failure; }
   return hits;
 }
 

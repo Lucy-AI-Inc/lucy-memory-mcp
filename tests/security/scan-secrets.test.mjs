@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
+import childProcess from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -95,22 +97,28 @@ const synthetic = {
 test('disclosure scan matches exact terms and bounded ticket IDs case-insensitively', () => {
   for (const text of [restrictedTerm, 'environment.SYNTHETIC_INTERNAL_TERM', `(${restrictedTerm}.)`,
     `${restrictedTerm}.test`, '.syntheticdot/file', 'file.syntheticdot/', 'lib.synthetic.ext', '_synthetic:',
-    'SYN-123', 'see SYN-12345!', 'sYn-456', 'SYN-MCP-025']) {
+    `other-${restrictedTerm}`, 'SYN-123', 'see SYN-12345!', 'sYn-456', 'SYN-MCP-025',
+    'fix-SYN-123.md', 'test_SYN-123_case', 'fix-SYN-MCP-025_case']) {
     assert.equal(findSecretHits(text, synthetic).length, 1, text);
   }
-  for (const text of ['ordinary text and package metadata', `other-${restrictedTerm}`, '.syntheticdot-extra',
-    'syntheticdot', 'SYN-12', 'SYN-123456', 'DOC-123', 'DOC-MCP-025', `sha512-aa${restrictedTerm}BB==`]) {
+  for (const text of ['ordinary text and package metadata', '.syntheticdot-extra',
+    'syntheticdot', 'SYN-12', 'SYN-123456', 'xSYN-123', 'SYN-123a', 'DOC-123', 'DOC-MCP-025']) {
     assert.deepEqual(findSecretHits(text, synthetic), [], text);
   }
 });
 
 test('disclosure scan checks identifier segments but skips base64 integrity strings', () => {
   const options = { terms: new Set(['synthetic', 'my'].map(fingerprint)) };
-  for (const text of ['other-synthetic_term', 'MY_SYNTHETIC_TERM_KEY', 'deploy-synthetic.mjs']) {
+  for (const text of ['other-synthetic_term', 'MY_SYNTHETIC_TERM_KEY', 'deploy-synthetic.mjs',
+    'mySyntheticTerm', 'HTTPSyntheticTerm', 'other-synthetic-term']) {
     assert.equal(findSecretHits(text, options).length, 1, text);
   }
+  for (const term of ['synthetic-term', 'synthetic_term']) {
+    assert.equal(findSecretHits(`other-${term}_key`, { terms: new Set([fingerprint(term)]) }).length, 1);
+  }
   for (const text of ['ordinary text', 'MY_PUBLIC_KEY', 'deploy-syntheticdata.mjs',
-    `sha512-synthetic+${'A'.repeat(66)}/synthetic==`, `sha256-synthetic+${'A'.repeat(33)}=`]) {
+    `sha512-synthetic+${'A'.repeat(66)}/synthetic==`, `sha256-synthetic+${'A'.repeat(33)}=`,
+    `sha256-mySyntheticTerm${'A'.repeat(28)}=`]) {
     assert.deepEqual(findSecretHits(text, options), [], text);
   }
 });
@@ -151,6 +159,31 @@ test('pack scan redacts npm errors and rejects multiple workspace packages', (t)
     writeFileSync(join(root, name, 'package.json'), JSON.stringify({ name, version: '1.0.0' }));
   }
   assert.throws(() => scanPackFiles(root), /exactly one package/);
+});
+
+test('pack scan redacts malformed metadata and missing files and rejects mismatched identities', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'lucy-scan-pack-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const pkg = { name: 'scan-test', version: '1.0.0' };
+  const manifest = join(root, 'package.json');
+  const packed = { ...pkg, files: [{ path: 'package.json' }] };
+  let output = JSON.stringify([packed]);
+  t.mock.method(childProcess, 'execFileSync', () => output);
+  syncBuiltinESMExports();
+  t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); });
+
+  const redacted = /^Error: npm pack scan failed\.$/;
+  assert.throws(() => scanPackFiles(root), redacted);
+  writeFileSync(manifest, restrictedTerm);
+  assert.throws(() => scanPackFiles(root), redacted);
+  writeFileSync(manifest, JSON.stringify(pkg));
+  assert.deepEqual(scanPackFiles(root), []);
+  for (const change of [{ name: 'workspace' }, { version: '2.0.0' }, { files: [{ path: restrictedTerm }] }]) {
+    output = JSON.stringify([{ ...packed, ...change }]);
+    assert.throws(() => scanPackFiles(root), redacted);
+  }
+  output = restrictedTerm;
+  assert.throws(() => scanPackFiles(root), redacted);
 });
 
 test('gzipped archive scan decompresses and detects planted credentials', () => {
