@@ -70,12 +70,14 @@ function parseStaticScopes(value) {
 export function loadHostedMcpConfig(environment = process.env) {
   const enabled = environment.HOSTED_MCP_ENABLED === 'true';
   const authMode = environment.HOSTED_MCP_AUTH_MODE ?? 'oauth';
+  const hostedEnvironment = typeof environment.HOSTED_MCP_ENVIRONMENT === 'string'
+    ? environment.HOSTED_MCP_ENVIRONMENT.trim() : undefined;
   const allowInsecureLoopback = environment.HOSTED_MCP_ALLOW_INSECURE_LOOPBACK === 'true';
   if (!['oauth', 'staging-static-bearer'].includes(authMode)
     || (environment.HOSTED_MCP_ALLOW_INSECURE_LOOPBACK !== undefined
       && !['true', 'false'].includes(environment.HOSTED_MCP_ALLOW_INSECURE_LOOPBACK))
-    || (allowInsecureLoopback && (environment.VERCEL !== undefined
-      || environment.VERCEL_ENV === 'production'))) invalid();
+    || (allowInsecureLoopback && (hostedEnvironment === 'production'
+      || environment.NODE_ENV === 'production'))) invalid();
 
   const canonicalUrl = absoluteUrl(environment.HOSTED_MCP_CANONICAL_URL, { allowInsecureLoopback });
   const canonical = new URL(canonicalUrl);
@@ -122,7 +124,7 @@ export function loadHostedMcpConfig(environment = process.env) {
     'HOSTED_MCP_OAUTH_INTROSPECTION_URL',
     'HOSTED_MCP_OAUTH_INTROSPECTION_AUTHORIZATION',
   ];
-  if (!environment.VERCEL_ENV || environment.VERCEL_ENV === 'production'
+  if (!hostedEnvironment || hostedEnvironment === 'production'
     || oauthNames.some((name) => environment[name] !== undefined)
     || canonical.hostname === 'mcp.trylucy.ai') invalid();
   const subject = environment.HOSTED_MCP_STAGING_STATIC_SUBJECT;

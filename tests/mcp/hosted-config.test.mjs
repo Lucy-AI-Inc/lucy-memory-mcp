@@ -53,17 +53,17 @@ test('loopback HTTP requires explicit non-production opt-in', () => {
     HOSTED_MCP_OAUTH_JWKS_URL: 'http://127.0.0.1:3192/jwks',
     HOSTED_MCP_OAUTH_INTROSPECTION_URL: 'http://127.0.0.1:3192/introspect',
     HOSTED_MCP_ALLOW_INSECURE_LOOPBACK: 'true',
-    VERCEL_ENV: 'development',
+    HOSTED_MCP_ENVIRONMENT: 'development',
   };
   const config = loadHostedMcpConfig(local);
   assert.equal(config.allowInsecureLoopback, true);
   assert.equal(config.oauthIssuer, 'http://127.0.0.1:3192');
-  assert.throws(() => loadHostedMcpConfig({ ...local, VERCEL_ENV: 'production' }));
-  assert.throws(() => loadHostedMcpConfig({ ...local, VERCEL: '1' }));
+  assert.throws(() => loadHostedMcpConfig({ ...local, HOSTED_MCP_ENVIRONMENT: 'production' }));
+  assert.throws(() => loadHostedMcpConfig({ ...local, NODE_ENV: 'production' }));
   assert.throws(() => loadHostedMcpConfig({ ...local, HOSTED_MCP_PRODUCT_BASE_URL: 'http://192.0.2.1:3190' }));
 });
 
-test('static bearer is preview-only, noncanonical, and mutually exclusive with every OAuth variable', () => {
+test('static bearer requires a non-production environment, noncanonical host, and no OAuth variables', () => {
   const base = {
     HOSTED_MCP_ENABLED: 'true',
     HOSTED_MCP_AUTH_MODE: 'staging-static-bearer',
@@ -75,11 +75,12 @@ test('static bearer is preview-only, noncanonical, and mutually exclusive with e
     HOSTED_MCP_STAGING_STATIC_SUBJECT: '11111111-1111-1111-1111-111111111111',
     HOSTED_MCP_STAGING_STATIC_WORKSPACE_ID: '22222222-2222-2222-2222-222222222222',
     HOSTED_MCP_STAGING_STATIC_SCOPES: 'memory:read',
-    VERCEL_ENV: 'preview',
+    HOSTED_MCP_ENVIRONMENT: 'preview',
   };
   assert.equal(loadHostedMcpConfig(base).authMode, 'staging-static-bearer');
-  assert.throws(() => loadHostedMcpConfig({ ...base, VERCEL_ENV: 'production' }));
-  assert.throws(() => loadHostedMcpConfig({ ...base, VERCEL_ENV: undefined }));
+  for (const value of ['production', undefined, '', '   ', 1]) {
+    assert.throws(() => loadHostedMcpConfig({ ...base, HOSTED_MCP_ENVIRONMENT: value }));
+  }
   assert.throws(() => loadHostedMcpConfig({ ...base, HOSTED_MCP_CANONICAL_URL: 'https://mcp.trylucy.ai/mcp' }));
   assert.throws(() => loadHostedMcpConfig({ ...base, HOSTED_MCP_OAUTH_ISSUER: 'https://issuer.example.test/' }));
   assert.throws(() => loadHostedMcpConfig({

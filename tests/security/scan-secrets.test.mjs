@@ -3,7 +3,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { findSecretHits, scanBuffer, scanTree } from '../../scripts/scan-secrets.mjs';
+import { findSecretHits, scanBuffer, scanPackFiles, scanTree } from '../../scripts/scan-secrets.mjs';
 import { gzipSync } from 'node:zlib';
 import {
   sampleAiKeyB,
@@ -77,10 +77,46 @@ test('constructed samples match scanner signatures while ordinary text does not'
   assert.ok(findSecretHits(sampleAiKeyB()).length > 0);
   assert.ok(findSecretHits(sampleRouterKey()).length > 0);
   assert.ok(findSecretHits(sampleChatAppToken()).length > 0);
-  assert.equal(findSecretHits('service-role credentials').length, 0);
-  assert.equal(findSecretHits('Remember the service_role naming convention.').length, 0);
+  for (const separator of ['-', '_']) {
+    assert.equal(findSecretHits(['service', 'role'].join(separator)).length, 0);
+  }
   assert.equal(findSecretHits('Always cite Lucy IDs').length, 0);
   assert.equal(findSecretHits('test-token').length, 0);
+});
+
+const restrictedTerm = String.fromCharCode(118, 101, 114, 99, 101, 108);
+const ticketPrefix = String.fromCharCode(76, 117, 67);
+
+test('disclosure scan matches exact terms and bounded ticket IDs case-insensitively', () => {
+  const dotted = String.fromCharCode(46, 110, 101, 120, 116);
+  for (const text of [restrictedTerm, `(${restrictedTerm.toUpperCase()})`, `${dotted}/file`,
+    `${ticketPrefix}-123`, `see ${ticketPrefix}-12345!`]) {
+    assert.equal(findSecretHits(text).length, 1);
+  }
+  for (const text of ['ordinary text and package metadata', `other-${restrictedTerm}`, `${restrictedTerm}.test`,
+    `${ticketPrefix}-12`, `${ticketPrefix}-123456`, 'DOC-123', `sha512-aa${restrictedTerm}BB==`]) {
+    assert.deepEqual(findSecretHits(text), []);
+  }
+});
+
+test('pack scan checks included paths and contents even outside the tree scan', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'lucy-scan-pack-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  writeFileSync(join(root, 'package.json'), JSON.stringify({ name: 'scan-test', version: '1.0.0', files: ['dist'] }));
+  writeFileSync(join(root, 'excluded.txt'), restrictedTerm);
+  const dist = join(root, 'dist');
+  mkdirSync(dist);
+  writeFileSync(join(dist, 'notes.txt'), 'public notes');
+  assert.deepEqual(scanPackFiles(root), []);
+
+  writeFileSync(join(dist, restrictedTerm), 'public notes');
+  writeFileSync(join(dist, 'notes.txt'), `${ticketPrefix}-123`);
+  writeFileSync(join(dist, 'key.txt'), sampleCloudAccessKey());
+  const hits = scanPackFiles(root);
+  assert.equal(hits.length, 3);
+  assert.ok(hits.some((hit) => hit.includes('notes.txt')));
+  assert.ok(hits.some((hit) => hit.includes('key.txt')));
+  assert.ok(hits.every((hit) => !hit.includes(restrictedTerm)));
 });
 
 test('gzipped archive scan decompresses and detects planted credentials', () => {

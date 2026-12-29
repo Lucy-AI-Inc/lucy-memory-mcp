@@ -139,7 +139,7 @@ Never place:
 - bearer tokens
 - passwords
 - private keys
-- service-role credentials
+- administrative credentials
 
 into durable memory proposals.
 

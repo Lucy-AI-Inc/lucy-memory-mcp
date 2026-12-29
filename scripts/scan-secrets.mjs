@@ -1,4 +1,6 @@
 #!/usr/bin/env node
+import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -21,6 +23,16 @@ export const FORBIDDEN = [
   /\b[a-z0-9]+[_-]?service[_-]?role\b/i,
 ];
 
+const TERMS = new Set([
+  '9d3508a8484ee252', '657ab771176f7258', '4d7594e57f7d03f3', 'c9337906e10f4f0d',
+  '0d857f8cf2d76abb', '503faf659bb0f4f3', '4ae5385e57469c62', '561cb7fae9dc47c2',
+  '19e6c3ef459f2ffb', 'd7499bbe2ccfee41', 'd940b56413af5848', 'e30d23049c0ea9ff',
+  '6cb784e0f985cba2', 'ce0e4304b56943bd', '999e2d2bcd690e4d', '28bec65567c5c658',
+  'aa30f8d98fb04747', 'fb27d3cb1bc845c7', 'fd30764f345bffaa', 'a486e823ce80f8aa',
+  '83c21c407bf67ecf', '34294d604ee08a0b', 'ce9ade5cb105d1f6', 'aa105eae7db87d85',
+  '91324c45374f5237', '63a92249b5d0ad66',
+]);
+const TICKET_PREFIX = new Set(['ec3c161597b11999']);
 const SKIP_DIRS = new Set(['node_modules', '.git', 'coverage', 'dist']);
 const EXACT_FAKE = new Set([
   'test-token',
@@ -36,6 +48,10 @@ const EXACT_FAKE = new Set([
   'race-token',
 ]);
 
+function fingerprint(token) {
+  return createHash('sha256').update(token.toLowerCase()).digest('hex').slice(0, 16);
+}
+
 export function findSecretHits(text) {
   if (typeof text !== 'string' || text.length === 0) return [];
   const hits = [];
@@ -44,6 +60,12 @@ export function findSecretHits(text) {
     if (!match) continue;
     if (EXACT_FAKE.has(match[0])) continue;
     hits.push({ value: match[0], pattern: String(re) });
+  }
+  for (const [, token] of text.matchAll(/(?:^|[^a-z0-9_.-])(\.[a-z0-9_-]+|[a-z0-9_][a-z0-9_.-]{1,63})/gi)) {
+    if (TERMS.has(fingerprint(token))) hits.push({ value: token, pattern: 'disclosure: restricted term' });
+  }
+  for (const [ticket, prefix] of text.matchAll(/\b([a-z]{2,5})-(\d{3,5})\b/gi)) {
+    if (TICKET_PREFIX.has(fingerprint(prefix))) hits.push({ value: ticket, pattern: 'disclosure: ticket ID' });
   }
   return hits;
 }
@@ -67,12 +89,35 @@ export function scanTree(root) {
   return hits;
 }
 
+export function scanPackFiles(root) {
+  const windows = process.platform === 'win32';
+  const output = execFileSync(windows ? 'npm.cmd' : 'npm', ['pack', '--dry-run', '--json'], {
+    cwd: root, encoding: 'utf8', shell: windows,
+  });
+  const parsed = JSON.parse(output);
+  const packages = Array.isArray(parsed) ? parsed : [parsed];
+  if (!packages.length) throw new Error('npm pack returned no packages.');
+  const hits = [];
+  for (const { files } of packages) {
+    if (!Array.isArray(files) || !files.length) throw new Error('npm pack returned no files.');
+    for (const { path } of files) {
+      hits.push(...scanBuffer(path, readFileSync(join(root, path))));
+    }
+  }
+  return hits;
+}
+
 export function scanBuffer(label, buffer) {
   let bytes = Buffer.isBuffer(buffer) ? buffer : Buffer.from(buffer);
   if (bytes.length >= 2 && bytes[0] === 0x1f && bytes[1] === 0x8b) {
     try { bytes = gunzipSync(bytes); } catch { /* scan compressed bytes if gunzip fails */ }
   }
-  return findSecretHits(bytes.toString('latin1')).map((hit) => `${label}: ${hit.pattern}`);
+  const pathHits = findSecretHits(label);
+  const safeLabel = pathHits.length ? '[redacted path]' : label;
+  return [
+    ...pathHits.map((hit) => `${safeLabel}: ${hit.pattern}`),
+    ...findSecretHits(bytes.toString('latin1')).map((hit) => `${safeLabel}: ${hit.pattern}`),
+  ];
 }
 
 export function report(hits, stream = process.stderr) {
@@ -87,5 +132,5 @@ export function report(hits, stream = process.stderr) {
 const invoked = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (invoked) {
   const root = resolve(import.meta.dirname, '..');
-  process.exit(report(scanTree(root)));
+  process.exitCode = report([...scanTree(root), ...scanPackFiles(root)]);
 }

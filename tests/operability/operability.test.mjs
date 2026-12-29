@@ -50,6 +50,29 @@ test('observer failures cannot alter upstream results', async () => {
   }
 });
 
+test('metrics are deeply frozen and the only metadata envelope', () => {
+  const emit = createOperabilityEmitter({ write: () => {} });
+  const record = emit({ event: 'tool', operation: 'memory_recall', outcome: 'success', duration_ms: 1.25 });
+  const { metrics } = record;
+  assert.deepEqual(Object.keys(record).filter((key) => typeof record[key] === 'object'), ['metrics']);
+  assert.ok(Number.isSafeInteger(metrics.timestamp));
+  assert.deepEqual(metrics, {
+    timestamp: metrics.timestamp,
+    namespace: 'Lucy/HostedMCP',
+    dimensions: ['service', 'event', 'operation', 'outcome'],
+    definitions: [
+      { name: 'DurationMs', unit: 'Milliseconds' },
+      { name: 'Count', unit: 'Count' },
+      { name: 'Throttled', unit: 'Count' },
+      { name: 'AuthenticationFailure', unit: 'Count' },
+      { name: 'UpstreamError', unit: 'Count' },
+    ],
+  });
+  assert.ok([metrics, metrics.dimensions, metrics.definitions, ...metrics.definitions].every(Object.isFrozen));
+  assert.equal(record.DurationMs, 1.25);
+  assert.equal(record.Count, 1);
+});
+
 test('auth, throttle, and upstream errors emit bounded metrics only', () => {
   const records = [];
   const emit = createOperabilityEmitter({ write: (record) => records.push(record) });
